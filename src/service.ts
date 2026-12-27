@@ -21,6 +21,7 @@ import { Dispatch } from './dispatch.js'
 import { changedSince } from './evidence.js'
 import { Roster } from './roster.js'
 import { Drafts, isDraftPick, typedByOwner } from './drafts.js'
+import { Ahead } from './ahead.js'
 import { cardLines, earlierAgain, earlierIn, earlierText, noHead } from './earlier.js'
 import { guessedIn, Suggest, type Given, type Guess } from './suggest.js'
 import { HostLimit } from './host-limit.js'
@@ -967,6 +968,8 @@ export class ThreadsService {
   readonly disk = new Disk(this)
   /** 通气：分支之间、分支和中控互相说自己的情况（见 tell.ts）。 */
   readonly tells = new Tells(this)
+  /** 前面的分支后来又变了，告诉已经开工的后面那个（ahead.ts） */
+  readonly ahead = new Ahead(this)
   /** 问话：他让一个分支去问另一个分支，回答自己送回来（见 asks.ts）。 */
   readonly asks = new Asks(this)
   /** 新副本（新建的、建回来的）带上用户列的本地文件、跑一次准备命令（见 prepare.ts）。要用副本之前先叫 prep.ensure：每一轮开工、出包前跑检查命令。 */
@@ -2516,7 +2519,7 @@ export class ThreadsService {
    * 压缩过的对话：它的全部记录，和其中每一条模型现在还看不看得到（DSH 的 session.surface.nodes 是还在上下文里的那些消息的 seq）。
    * 没压缩过、压缩没成的给空。DSH 不给出还剩哪些时，当作都看不到：宁可多说一遍，不能让它摘不出原话。
    */
-  private compacted(agentId: string | undefined): { events: ReadonlyArray<Logged>; seen: (e: Logged) => boolean } | undefined {
+  compacted(agentId: string | undefined): { events: ReadonlyArray<Logged>; seen: (e: Logged) => boolean } | undefined {
     const agent = agentId && this.projectOfSession(agentId) ? this.ctx.agents.get(agentId) : undefined
     const session = agent?.session as unknown as { snapshotEvents?: () => ReadonlyArray<Logged>; surface?: { nodes?: unknown } } | undefined
     if (typeof session?.snapshotEvents !== 'function') return undefined
@@ -3131,6 +3134,9 @@ export class ThreadsService {
     const claimed = await this.updateThread(record.id, (cur) => { mine = cur.status === 'queued'; return mine ? { ...cur, sessionId: childId, status: 'starting', failure: undefined, stopped: undefined } : cur })
     if (!mine) return { name: claimed.name }
     try {
+      // 开工消息和“前面的那时是什么样子”同一刻取：以后前面的变了，才比得出来（ahead.ts）
+      const prompt = this.threadPrompt(claimed), marks = this.ahead.marks(claimed)
+      if (claimed.after?.length || claimed.ahead) await this.threads.update(claimed.id, cur => ({ ...cur, ahead: claimed.after?.length ? { start: marks, told: marks } : undefined }))
       const started = await this.ctx.subagents.startActivation({
         provider: 'spawn',
         name: claimed.name,
@@ -3140,7 +3146,7 @@ export class ThreadsService {
         cwd: project.workRepo,
         // 'caller'：不用 DSH 自带的英文完成通知；分支告一段落时由 reportBack 发一条中文回报。
         delivery: 'caller',
-        prompt: [{ type: 'text', text: this.threadPrompt(claimed) }, ...(claimed.attachments ?? [])] as never,
+        prompt: [{ type: 'text', text: prompt }, ...(claimed.attachments ?? [])] as never,
         parent,
         signal,
         childId,

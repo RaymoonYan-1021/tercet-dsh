@@ -42,7 +42,7 @@ const isIn = (t: ThreadRecord): boolean => {
 }
 
 /** 它的改动现在在不在项目里，照登记如实说。后面的分支的副本是从项目最新的样子建的，不在项目里的就不在它那里：不说清楚，它会照着一份不存在的改动往下做。 */
-function whereabouts(t: ThreadRecord): string {
+function whereabouts(t: ThreadRecord, mine: string): string {
   const pkg = t.package, none = '不在项目里，你的副本里也没有'
   if (!pkg) return t.kind === 'research' ? '它只调查，没有改项目里的文件。'
     // 手上的包后来没了（交了结论、出包没成），交付说明还留着
@@ -53,7 +53,7 @@ function whereabouts(t: ThreadRecord): string {
   const left = pkg.pickedFrom?.left ?? []
   // 写回以后又交过一次、那次没出成包：交付说明已经换成后一次的了。每一版的包上都带着那一次的 plain，对不上就是
   const later = t.summary && t.summary.plain !== pkg.plain ? `下面的交付说明是后来又交的那一次的，那次没有交成，说的改动${none}。` : ''
-  return `${left.length ? `它的改动只写回了一部分，这 ${left.length} 个文件${none}：${pathsText(left.map(c => c.path))}。` : `它${later ? '先前交的那一版' : '的改动'}已经写回项目，在你的副本里。`}${later}${again}`
+  return `${left.length ? `它的改动只写回了一部分，这 ${left.length} 个文件${none}：${pathsText(left.map(c => c.path))}。` : `它${later ? '先前交的那一版' : '的改动'}已经写回项目${mine}。`}${later}${again}`
 }
 
 /**
@@ -110,23 +110,24 @@ const listed = (cards: readonly string[]): Piece[] => cards.length ? [{
   },
 }] : []
 
-/** 开工消息里的那一段（含头一行）；前面的都没交下什么就是空的。超了先在几个分支之间公平地分，一个分支里先保住风险和文档清单；标题和“在不在项目里”不省。 */
-export function earlierText(before: readonly Before[]): string {
+/**
+ * 前面的几个分支各写一小节，一共不超过 room 个字；missed 是放不下、整个没写的有几个（留最后那些）。超了先在几个分支之间公平地分，一个分支里先保住风险和文档清单；标题和“在不在项目里”不省。
+ * mine 接在“已经写回项目”后面：改动在不在看的那个分支的副本里。
+ */
+export function portions(before: readonly Before[], room: number, mine: string): { parts: string[]; missed: number } {
   // 什么都没交、也没开过工的不列；开过工的要列：它在自己的副本里改过什么，后面的分支会以为已经有了
   const all = before.map(({ t, cards }) => {
     const s = t.summary, pieces = [...said('改了什么', s?.changes), ...said('为什么', s?.reason), ...said('怎么验证的', s?.verify), ...said('风险', s?.risks, true), ...said('结论', t.report), ...listed(cards)]
     return {
-      pieces, started: Boolean(t.worktreePath) && t.kind !== 'research', head: `## ${nameIn(t)}\n${whereabouts(t)}`,
+      pieces, started: Boolean(t.worktreePath) && t.kind !== 'research', head: `## ${nameIn(t)}\n${whereabouts(t, mine)}`,
       // 放不下时才有的那一句，先把它的地方留出来
       more: `省略了的，用 ${READ_EARLIER} 看全文：branch 填 ${t.name}。`,
       docs: (t.shown ?? []).some(x => x.kind === 'text') ? `文档的正文用 ${READ_EARLIER} 读：branch 填 ${t.name}，doc 填编号。` : '',
     }
   }).filter(b => b.pieces.length || b.started)
-  if (!all.length) return ''
   const bare = (b: typeof all[number]): number => b.head.length + b.more.length + b.docs.length + 4 + b.pieces.reduce((n, p) => n + p.label.length + NOTE, 0)
-  const spare = EARLIER_BUDGET - EARLIER_HEAD.length - INTRO.length - NOTE * 2
   // 前面排着几十个、光标题就放不下的：留最后那些
-  let from = all.length, left = spare
+  let from = all.length, left = room
   while (from > 0 && bare(all[from - 1]!) <= left) left -= bare(all[--from]!)
   const kept = all.slice(from), rooms = shares(kept.map(b => b.pieces.reduce((n, p) => n + p.size, 0)), left)
   const parts = kept.map((b, i) => {
@@ -134,7 +135,13 @@ export function earlierText(before: readonly Before[]): string {
     const done = b.pieces.map((p, n) => ({ label: p.label, ...p.fit(p.first ? keep[n]! : rest[n]!) }))
     return [b.head, ...done.map(p => `${p.label}：${p.text}`), ...b.docs ? [b.docs] : [], ...done.every(p => p.full) ? [] : [b.more]].join('\n')
   })
-  return whole(`${EARLIER_HEAD}\n${noHead([INTRO, ...from ? [`（更早还有 ${from} 个分支，放不下，没有列出。）`] : [], ...parts].join('\n\n'))}`)
+  return { parts: parts.map(whole), missed: from }
+}
+
+/** 开工消息里的那一段（含头一行）；前面的都没交下什么就是空的。 */
+export function earlierText(before: readonly Before[]): string {
+  const { parts, missed } = portions(before, EARLIER_BUDGET - EARLIER_HEAD.length - INTRO.length - NOTE * 2, '，在你的副本里')
+  return parts.length ? `${EARLIER_HEAD}\n${noHead([INTRO, ...missed ? [`（更早还有 ${missed} 个分支，放不下，没有列出。）`] : [], ...parts].join('\n\n'))}` : ''
 }
 
 // ---------- 对话压缩以后补回 ----------

@@ -1,6 +1,6 @@
 {
   "name": "tercet-dsh",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "A three-column project workspace for the DeepSeek Harness desktop app: projects, one coordinator, and branches that each work in their own git copy. Windows only.",
   "license": "MIT",
   "private": true,

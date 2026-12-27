@@ -140,6 +140,8 @@ export interface ThreadProject {
   createdAt: string
 }
 
+/** 前面一个分支的样子：结论、交付说明的指纹（没有就是没交过），各份文档改到第几次；busy：已经说过它又没做完了。 */
+export interface AheadMark { report?: string; summary?: string; docs: Record<string, number>; busy?: true }
 /**
  * 通气（分支之间、分支和中控互相说自己的情况）里等着一个对话去读的一条。from 是说话的分支，没有就是中控说的；text 是说的话（收拾过，一行）。
  * overlap：不是谁说的，是插件告诉它“from 和你要改同一处”，这时 text 空着，scopes 是重叠的头几处、total 是一共几处。
@@ -451,6 +453,11 @@ export interface ThreadRecord {
   tellWaiting?: TellWaiting[]
   /** 通气在这个分支对话里留下的那几行 */
   tellLog?: TellLine[]
+  /**
+   * 排在它前面的各个分支（分支 id）是什么样子（ahead.ts）：start 是它开工时，told 是上次告诉它时；note 是最近说的那一条提示，marks 是说的时候的样子，第几次说，read 是在它的对话里看到了。
+   * 存它不经过 updateThread
+   */
+  ahead?: { start: Record<string, AheadMark>; told: Record<string, AheadMark>; note?: { id: string; marks: Record<string, AheadMark>; n: number; read?: true } }
   /** 通气：已经告诉过它“和你要改同一处”的那几个分支（分支 id），一对只说一次 */
   tellPeers?: string[]
   repositoryRoot?: string

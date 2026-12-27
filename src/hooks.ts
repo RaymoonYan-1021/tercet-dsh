@@ -212,7 +212,8 @@ export function hooksFor(ctx: HostContext, service: ThreadsService) {
     // 别的分支、中控说给它的情况（tell.ts）：只接在本来就要走的这一步后面，绝不为它多走一步、多开一轮。
     // 第 2 步以后什么都没领到的，是工具有了结果接着走的一步，一定会走；领到过东西的，要筛完还有剩（或者插件自己有话要接）才一定会走：
     // 一轮快结束时只领到一条被筛掉的通知，这一轮就该结束，这时接上去就成了替它多调一次模型。DSH 没说第几步的，按第一步办
-    if ((step > 1 && !claimed.length) || kept.length || notes.length) notes.push(...await service.tells.hand(agent), ...await service.asks.hand(agent))
+    // 排在它前面的分支后来又变了的（ahead.ts），也只接在这样的一步后面
+    if ((step > 1 && !claimed.length) || kept.length || notes.length) notes.push(...await service.ahead.hand(agent, opening), ...await service.tells.hand(agent), ...await service.asks.hand(agent))
     return kept === decision.messages && !notes.length && !before.length ? decision : { ...decision, messages: [...before, ...kept, ...notes] }
   }
   return { preStep, ours, oursByPreset }
