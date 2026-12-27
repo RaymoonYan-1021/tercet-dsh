@@ -38,6 +38,8 @@ import { frameSafe, Tells } from './tell.js'
 import { talkKind, wantsNotice } from './notify.js'
 import { isKidNotice, KidResults } from './kid-results.js'
 import { KidFiles } from './kid-files.js'
+import { KidBack } from './kid-back.js'
+import { KidStuck } from './kid-stuck.js'
 import { KidTell } from './kid-tell.js'
 import { Kids } from './kids.js'
 import { KidPermit, relayLine } from './kid-permit.js'
@@ -691,8 +693,12 @@ export class ThreadsService {
   readonly kidResults = new KidResults(this)
   /** 用户中途改了要求，分支把他的原话带给还在做的帮手（kid-tell.ts）。 */
   readonly kidTell = new KidTell(this)
+  /** 断在半路的帮手叫回来接着做（kid-back.ts）。 */
+  readonly kidBack = new KidBack(this)
   /** 几个帮手改到同一个文件：提醒后改的，收尾时告诉分支重点看哪几个（kid-files.ts）。 */
   readonly kidFiles = new KidFiles(this)
+  /** 帮手原地打转：提醒它，还不行就收走工具让它收尾（kid-stuck.ts）。 */
+  readonly kidStuck = new KidStuck(this)
 
   /**
    * 现在能不能动它的副本、它的包和它的状态：它自己正干着，它的帮手还没走干净，或者帮手停着等用户办事（kid-blocked.ts），都不能。
@@ -3868,6 +3874,8 @@ export class ThreadsService {
     // 项目指令和本分支的用户授权：作为上下文快照下发。内容变了，分支下一步开始时会收到新版本的快照，
     // 记进它的会话记录（不显示成聊天气泡），每次调模型都能从记录还原。
     mountContext(scoped, 'tercet-dsh:project-instructions', 900, (agentId) => live.instructionsSection(agentId))
+    // 他在「项目设置」里打开了“分支自己定派不派子 Agent”才有内容（kids-guide.ts）
+    mountContext(scoped, 'tercet-dsh:kids-free', 904, (agentId) => live.permit.section(agentId))
     mountContext(scoped, 'tercet-dsh:memory', 905, (agentId) => live.memorySection(agentId))
     // 对话压缩以后才有内容：任务书、中控转来的原话、用户在这里说过的话，摘要里留不全
     mountContext(scoped, 'tercet-dsh:task', 908, (agentId) => live.taskAgain(agentId))

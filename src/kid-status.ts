@@ -166,8 +166,8 @@ export function kidLine(kid: HostAgent, name: string, now = Date.now()): string 
     const calls = events.filter(e => e.type === 'tool/call'), last = calls.at(-1)
     const head = who + [worked === undefined ? '' : `已经干了 ${lasted(worked)}`, `走了 ${steps} 步`].filter(Boolean).join('、')
     if (!last) return `${head}；还没用过工具`
-    // 停着等用户的刚被叫回来（kid-blocked.ts）：最后那一样还是“停下来等用户”，可它已经又开工了
-    if (last.data?.name === 'wait_for_user' && events.slice(events.indexOf(last)).some(e => e.type === 'turn/start')) return `${head}；用户答过了，它刚接着做，还没有新的动作`
+    // 停着等用户的（kid-blocked.ts）、断在半路的（kid-back.ts）刚被叫回来：最后那一样还是停下以前的，可它已经又开工了
+    if (events.slice(events.indexOf(last)).some(e => e.type === 'turn/start')) return `${head}；${last.data?.name === 'wait_for_user' ? '用户答过了' : '中间断过'}，它刚接着做，还没有新的动作`
     const results = new Map(events.filter(e => e.type === 'tool/result').map(e => [e.data?.message?.toolCallId, e.data?.message])), over = results.has(last.data?.callId)
     const signalAt = (i: number): string => signalOf(calls[i].data?.name, calls[i].data?.arguments, results.get(calls[i].data?.callId))
     const ago = typeof last.time === 'number' ? `${lasted(now - last.time)}前` : '', when = over ? ago : ago ? `${ago}开始的，还没做完` : '还没做完'
@@ -222,7 +222,7 @@ export function effortOf(events: readonly Logged[], now: number): string {
 const LEFT_FILES = 6, FILE_MAX = 60
 /** 为什么停的。 */
 const WHY: Readonly<Record<KidLeft['why'], string>> = {
-  stopped: '被停下了', error: '出错停下的', full: '一次写不下了，停在那里', refused: '下一步没放行（预算用完了，或者你这边已经停了）', waited: '停下来等用户办事，后来不等了',
+  stopped: '被停下了', spun: '收走工具以后还不写最后的回答，插件结束了它', error: '出错停下的', full: '一次写不下了，停在那里', refused: '下一步没放行（预算用完了，或者你这边已经停了）', waited: '停下来等用户办事，后来不等了',
   quit: 'DSH 退出时断掉的', done: '它那一轮其实走完了，结果没来得及送到你这里', odd: '没正常收场',
 }
 /** DSH 强行结束以后，读一份没写完的记录时，会给没有结果的工具补一条“出错了”（结果不知道、没开始）：不是它自己失败的，当作没有结果。 */

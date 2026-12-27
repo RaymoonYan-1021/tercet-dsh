@@ -11,6 +11,7 @@ import { decideForCoordinator, decideForThread, forKid } from './guard.js'
 import { hooksFor } from './hooks.js'
 import { KeysGate, KEYS_MODULE, TRIAL } from './keys-gate.js'
 import { WAIT_TOOL } from './kid-blocked.js'
+import { KidModel } from './kid-model.js'
 import { NEEDED } from './needed.js'
 import { log } from './log.js'
 import { PICK_UP_AFTER_MS, PICK_UP_EVERY_MS } from './pickup.js'
@@ -208,6 +209,8 @@ async function start(ctx: HostContext, rawConfig?: Record<string, unknown>): Pro
   service.kids.otherStarted = parentId => service.kidResults.quietLead(parentId)
   log.mount('帮手', '接上 DSH 的子 Agent 开始和结束', () => service.kids.attach())
   log.mount('派帮手', '占着的名额什么时候还', () => service.dispatch.attach())
+  // 用户给子 Agent 单独选了模型的：建好、还没开工时换上
+  log.mount('子 Agent 的模型', '接上 DSH 的“对话建好了”', () => new KidModel(service, oursByPreset).attach())
   // 帮手的结果只交给正在干活的分支；没做完的，分支下次开工时告诉它
   ctx.effect(() => service.kids.onNews(news => service.kidResults.news(news)))
   ctx.effect(() => service.kids.onNews(news => service.kidProgress.news(news)))
@@ -367,6 +370,9 @@ async function start(ctx: HostContext, rawConfig?: Record<string, unknown>): Pro
         const talk = kid ? '' : service.asks.refuses(agent, exec.name, exec.arguments ?? {})
         if (talk) { log.info('问话', `拦下 ${t?.name ?? agent.id} 的 ${exec.name}：这一轮只许说话`); return { kind: 'deny', reason: talk } }
         if (kid && exec.name !== WAIT_TOOL && service.justAsked.has(agent.id)) return { kind: 'deny', reason: '没做：你已经停下来等用户了，这一轮到此为止。' }
+        // 帮手原地打转、提醒过还那样：工具收走了，只许写最后的回答（kid-stuck.ts）；要等用户的照样能等
+        const taken = kid && exec.name !== WAIT_TOOL ? service.kidStuck.refuses(agent) : ''
+        if (taken) return { kind: 'deny', reason: taken }
         // 刚问了用户、刚标成已完成：这一轮马上就结束，这时派出去的帮手没有人等（先派再问的，由 thread_ask_user 自己拒绝）
         if (!kid && t && exec.name === 'subagent' && (service.justAsked.has(agent.id) || t.status === 'resolved')) return { kind: 'deny', reason: '没派：你这一轮已经收尾了（刚问了用户，或刚标成已完成）。现在直接结束这一轮，他回了话再派。' }
         // 没点名要 Word 这类文件，却去开 Office、写脚本做文件：排在守门前面，不然装 python-docx 会先被说成“请用户自己装好”

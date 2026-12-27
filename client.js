@@ -8839,8 +8839,8 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const PICKED = 'var(--dsw-alias-interactive-bg-active, rgba(127,127,127,0.16))'
 
       const RULES_MAX = 16000
-      const AGENTS_LABEL = '这个项目同时最多几个 Agent 在干活', KIDS_LABEL = '没说派几个时，最多派几个子 Agent'
-      /** 「项目设置」的“通用”页：名字和图标、项目指令、中控的思考强度、分支默认模型、同时最多几个 Agent、没说派几个时最多派几个。都是改了就存，没有另外的保存按钮。 */
+      const AGENTS_LABEL = '这个项目同时最多几个 Agent 在干活', KIDS_LABEL = '没说派几个时，最多派几个子 Agent', KIDS_FREE_LABEL = '分支自己定要不要派子 Agent'
+      /** 「项目设置」的“通用”页：名字和图标、项目指令、中控的思考强度、分支默认模型、子 Agent 的模型、同时最多几个 Agent、没说派几个时最多派几个、分支自己定不定要不要派。都是改了就存，没有另外的保存按钮。 */
       function GeneralPage(props) {
         const { project, refresh } = props
         const [data, setData] = React.useState(null)
@@ -8908,20 +8908,27 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const title = setHeading('通用')
         if (!data) return h(React.Fragment, null, title, h('div', { style: { marginTop: 12, fontSize: FS.body, color: error ? C.danger : C.secondary } }, error || '正在读取…'))
 
-        const agents = data.agents, kids = data.kids, co = data.coordinator, coName = effortName(co.effort, co.efforts), chosen = data.branchModel, group = chosen && data.groups.find(g => g.id === chosen.provider), model = group && group.models.find(m => m.id === chosen.model)
-        const efforts = (model && model.reasoning && model.reasoning.efforts) || [], down = (list) => [...list].reverse()
-        const setBranch = (m) => { void save({ branchModel: m }) }
-        // 换模型时，原来定的强度新模型也有就留着，没有就回到按难易选
-        const branchItems = [
-          { key: 'auto', label: '自动', hint: '按难易选', checked: !chosen, onClick: () => setBranch(null) }, 'divider',
-          ...data.groups.flatMap(g => g.models.map(m => ({ key: g.id + '/' + m.id, label: m.name || m.id, hint: data.groups.length > 1 ? g.name : '', checked: m === model, onClick: () => {
-            const keep = chosen && chosen.reasoningEffort && m.reasoning && m.reasoning.efforts.some(e => e.id === chosen.reasoningEffort)
-            setBranch({ provider: g.id, model: m.id, ...keep ? { reasoningEffort: chosen.reasoningEffort } : {} })
-          } }))),
-          ...efforts.length > 1 ? ['divider', { key: 'effort', label: '思考强度', hint: chosen.reasoningEffort ? effortName(chosen.reasoningEffort, efforts) : '自动', children: [
-            { key: 'auto', label: '自动', hint: '按难易选', checked: !chosen.reasoningEffort, onClick: () => setBranch({ provider: chosen.provider, model: chosen.model }) },
-            ...down(efforts).map(e => ({ key: e.id, label: effortName(e.id, efforts), checked: chosen.reasoningEffort === e.id, onClick: () => setBranch({ provider: chosen.provider, model: chosen.model, reasoningEffort: e.id }) }))] }] : [],
-        ]
+        const agents = data.agents, kids = data.kids, co = data.coordinator, coName = effortName(co.effort, co.efforts), down = (list) => [...list].reverse()
+        /** 选模型的一行，分支的和子 Agent 的一样画。key 存在哪一项；none 没选时怎么写；free 选了模型、没选强度时怎么写：菜单里是 label 和 hint（没写 hint 就写这个模型默认是哪一档），灰底那一条上是 text。 */
+        const modelLine = ({ key, label, hint, none, free }) => {
+          const chosen = data[key], group = chosen && data.groups.find(g => g.id === chosen.provider), model = group && group.models.find(m => m.id === chosen.model), efforts = (model && model.reasoning && model.reasoning.efforts) || []
+          const set = (m) => { void save({ [key]: m }) }
+          // 换模型时，原来定的强度新模型也有就留着，没有就回到没选强度
+          const items = () => [
+            { key: 'auto', ...none, checked: !chosen, onClick: () => set(null) }, 'divider',
+            ...data.groups.flatMap(g => g.models.map(m => ({ key: g.id + '/' + m.id, label: m.name || m.id, hint: data.groups.length > 1 ? g.name : '', checked: m === model, onClick: () => {
+              const keep = chosen && chosen.reasoningEffort && m.reasoning && m.reasoning.efforts.some(e => e.id === chosen.reasoningEffort)
+              set({ provider: g.id, model: m.id, ...keep ? { reasoningEffort: chosen.reasoningEffort } : {} })
+            } }))),
+            ...efforts.length > 1 ? ['divider', { key: 'effort', label: '思考强度', hint: chosen.reasoningEffort ? effortName(chosen.reasoningEffort, efforts) : free.label, children: [
+              { key: 'auto', label: free.label, hint: free.hint || effortName(model.reasoning.defaultEffort, efforts), checked: !chosen.reasoningEffort, onClick: () => set({ provider: chosen.provider, model: chosen.model }) },
+              ...down(efforts).map(e => ({ key: e.id, label: effortName(e.id, efforts), checked: chosen.reasoningEffort === e.id, onClick: () => set({ provider: chosen.provider, model: chosen.model, reasoningEffort: e.id }) }))] }] : [],
+          ]
+          return h(SetLine, { label, hint, beside: chosen && h('button', { type: 'button', onClick: () => set(null), style: { padding: 0, border: 'none', background: 'transparent', color: C.secondary, fontSize: FS.title, lineHeight: '20px', fontFamily: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' } }, '使用默认值') },
+            data.groups.length
+              ? h(SetSelect, { label, text: chosen ? (model && model.name) || chosen.model : none.label, hint: !chosen ? none.hint : !model ? '现在用不了' : efforts.length > 1 ? (chosen.reasoningEffort ? effortName(chosen.reasoningEffort, efforts) : free.text) : '', items: items() })
+              : h(SetSelect, { label, disabled: true, text: '读不到模型清单', items: [] }))
+        }
         const box = { border: 'none', background: C.hover, borderRadius: 8 }, color = iconColorOf(data.iconColor)
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 20 } },
           title,
@@ -8949,16 +8956,16 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
             co.efforts.length > 1
               ? h(SetSelect, { label: '中控的思考强度', text: coName, hint: co.effort === co.lowest ? '默认' : '', items: down(co.efforts).map(e => ({ key: e.id, label: effortName(e.id, co.efforts), hint: e.id === co.lowest ? '默认' : '', checked: e.id === co.effort, onClick: () => { void save({ coordinatorEffort: e.id }) } })) })
               : h(SetSelect, { label: '中控的思考强度', disabled: true, text: data.groups.length ? (co.modelName || '这个模型') + ' 不分强度' : '读不到模型清单', items: [] })),
-          h(SetLine, { label: '分支默认模型', hint: '只管以后新开的分支', beside: chosen && h('button', { type: 'button', onClick: () => setBranch(null), style: { padding: 0, border: 'none', background: 'transparent', color: C.secondary, fontSize: FS.title, lineHeight: '20px', fontFamily: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' } }, '使用默认值') },
-            data.groups.length
-              ? h(SetSelect, { label: '分支默认模型', text: chosen ? (model && model.name) || chosen.model : '自动', hint: !chosen ? '按难易选' : !model ? '现在用不了' : efforts.length > 1 ? (chosen.reasoningEffort ? effortName(chosen.reasoningEffort, efforts) : '强度自动') : '', items: branchItems })
-              : h(SetSelect, { label: '分支默认模型', disabled: true, text: '读不到模型清单', items: [] })),
-          // 界面已经是新的、后台还没重开的那一会儿，没有这一项
+          modelLine({ key: 'branchModel', label: '分支默认模型', hint: '只管以后新开的分支', none: { label: '自动', hint: '按难易选' }, free: { label: '自动', hint: '按难易选', text: '强度自动' } }),
+          // 界面已经是新的、后台还没重开的那一会儿，没有这一项和下面三项
+          data.kidModel !== undefined && modelLine({ key: 'kidModel', label: '子 Agent 的模型', hint: '只管以后新派的。选的用不了时，和分支一样', none: { label: '和分支一样', hint: '默认' }, free: { label: '默认', text: '默认强度' } }),
           agents && h(SetLine, { label: AGENTS_LABEL, hint: '分支和它们派出去的子 Agent 一起算。越多用量涨得越快，也越容易被模型服务限速' },
             h(SetSelect, { label: AGENTS_LABEL, text: agents.now + ' 个', hint: agents.now === agents.usual ? '默认' : '', items: agents.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === agents.usual ? '默认' : '', checked: n === agents.now, onClick: () => { void save({ maxAgents: n }) } })) }),
             agents.short && h('div', { role: 'status', style: { flex: '1 0 100%', fontSize: FS.sub, lineHeight: '18px', color: C.primary } }, agents.short)),
           kids && h(SetLine, { label: KIDS_LABEL, hint: '你让分支派、又没说几个时才用到，说了几个就派几个。能选到多少跟着上面那个数' },
             h(SetSelect, { label: KIDS_LABEL, text: kids.now + ' 个', hint: kids.now === kids.usual ? '默认' : '', items: kids.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === kids.usual ? '默认' : '', checked: n === kids.now, onClick: () => { void save({ kidsUnsaid: n }) } })) })),
+          kids && typeof kids.free === 'boolean' && h(SetLine, { label: KIDS_FREE_LABEL, hint: '打开后，分支觉得活值得分开做，不用你开口也会派，最多几个照上面那个数；你说了不派就不派。更费额度' },
+            h(Switch, { on: kids.free, label: KIDS_FREE_LABEL, onChange: (on) => { void save({ kidsFree: on }) } })),
           typeof data.guess === 'boolean' && h(SetLine, { label: '猜下一句', hint: '答完后在输入框里用灰字猜你接着要说什么，按 Tab 填进去，不理它就当没有。每猜一次多花几百到两千 token' },
             h(Switch, { on: data.guess, label: '猜下一句', onChange: (on) => { void save({ guess: on }) } })),
           error && h('div', { role: 'alert', style: { fontSize: FS.body, lineHeight: '20px', color: C.danger } }, error))

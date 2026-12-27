@@ -56,7 +56,7 @@ export interface ThreadProject {
   quick?: Array<{ messageId: string; text: string; at: string }>
   /** 中控上次选的模型 */
   coordinatorModel?: { provider: string; model: string }
-  /** 图标：界面里 PROJECT_ICONS 的编号，没有就是文件夹。这一项和下面四项只有用户在「项目设置」里能改（project-settings.ts） */
+  /** 图标：界面里 PROJECT_ICONS 的编号，没有就是文件夹。这一项和下面五项只有用户在「项目设置」里能改（project-settings.ts） */
   icon?: string
   /** 图标的颜色：project-settings.ts 的 ICON_COLORS 里的一个，没有就是不上色 */
   iconColor?: string
@@ -64,10 +64,14 @@ export interface ThreadProject {
   coordinatorEffort?: string
   /** 分支默认模型：没点名模型的新分支都用它，盖过「模型安排」；没写 reasoningEffort 的照样按难易选强度 */
   branchModel?: { provider: string; model: string; reasoningEffort?: string }
+  /** 子 Agent 用的模型（kid-model.ts）。没有就是没选过，和派它的分支一样；没写 reasoningEffort 的用那个模型默认的一档 */
+  kidModel?: { provider: string; model: string; reasoningEffort?: string }
   /** 同时最多几个 Agent 在干活（分支和它们派出去的子 Agent 一起算）。没有就是没选过，照 8 个算（capacity.ts 的 capOf）；选了 8 也记着，DSH 那边要照着改 */
   maxAgents?: number
   /** 让分支派子 Agent、又没说几个时最多派几个（kid-permit.ts 的 unsaidOf）。没有就是没选过，照 3 个算；也只有用户在「项目设置」里能改 */
   kidsUnsaid?: number
+  /** 分支觉得活值得分开做时，不用他开口也能派子 Agent，最多还是上面那个数（kid-permit.ts）。没有就是关着，只听他的话；只有用户在「项目设置」里能开，没有给模型用的工具能改 */
+  kidsFree?: boolean
   /** 关掉“干活时先马上回一句” */
   noQuick?: boolean
   /** 关掉“猜下一句”（suggest.ts）；没有就是开着 */
@@ -302,13 +306,15 @@ export interface CopyPrepRecord {
  * 派出去的一个帮手：id 是它的对话编号，name 是分支认得的名字。result：它做完了，分支却没读到的那份结果；told：已经告诉过分支的那条消息的编号，在分支的对话里看到了才划掉。
  * wait：它被只有用户能办的事拦住，停在那里等他（kid-blocked.ts），叫回来了就没有这一项；waits：这件活里已经这样等过几次。
  * left：没做完就停了的，做到哪了。
+ * 断了又叫回来的（kid-back.ts）：backs 是这件活里叫回来过几次，since 是最近一次什么时候叫的（那以前送到的结果是上一次的），auto：那次是插件自己叫的；over：用户叫停了它，或者那件活到此为止了，不再叫回来。
  */
-export interface KidOut { id: string; name: string; result?: string; told?: string; wait?: KidWaiting; waits?: number; left?: KidLeft }
+export interface KidOut { id: string; name: string; result?: string; told?: string; wait?: KidWaiting; waits?: number; left?: KidLeft; backs?: number; since?: number; auto?: true; over?: true }
 /**
  * 一个没做完就停了的帮手做到哪了（kid-status.ts 的 leftOf 照它的对话记录看的）：why 是为什么停的，固定几种里的一种；effort 是干了多久、走了几步，没有这一项就是它的记录没读到；
  * files 是用写文件的工具写过的，more 是没列出来的还有几个；last 是最后在做什么。
+ * back：断得不怪它，能叫回来接着做（kid-back.ts）：now 是临时的毛病（DSH 关了、断网、限流、对方出错），插件自己就能叫；ask 是别的（预算用完了），由分支定。没有这一项就是不叫。
  */
-export interface KidLeft { why: 'stopped' | 'error' | 'full' | 'refused' | 'waited' | 'quit' | 'done' | 'odd'; effort?: string; files?: string[]; more?: number; last?: string }
+export interface KidLeft { why: 'stopped' | 'spun' | 'error' | 'full' | 'refused' | 'waited' | 'quit' | 'done' | 'odd'; effort?: string; files?: string[]; more?: number; last?: string; back?: 'now' | 'ask' }
 /** 收场时最后跑的那条命令是失败的、还没了结的一个帮手（kid-results.ts）：call 是那次调用的编号，at 是它什么时候收场的；back：为它退回过一次交付。 */
 export interface KidFailed { id: string; name: string; call: string; command: string; code?: number; at: number; back?: true }
 /**

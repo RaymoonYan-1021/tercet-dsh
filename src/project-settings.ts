@@ -1,5 +1,5 @@
 /**
- * 「项目设置」窗口（左栏项目那一行的「…」菜单里）：图标和它的颜色、中控的思考强度、分支默认模型、同时最多几个 Agent 在干活、没说派几个子 Agent 时最多派几个、猜不猜他下一句、每个分支的预算上限。
+ * 「项目设置」窗口（左栏项目那一行的「…」菜单里）：图标和它的颜色、中控的思考强度、分支默认模型、子 Agent 用的模型、同时最多几个 Agent 在干活、没说派几个子 Agent 时最多派几个、分支自己能不能定派不派、猜不猜他下一句、每个分支的预算上限。
  * 只有用户本人在界面上点才会走到这里（routes.ts 的 project-settings），没有给模型用的工具能改这几样。
  * 项目名和项目指令也在那个窗口里，但各有原来的接口，和别处改是同一份，不在这里再存一遍。
  */
@@ -25,10 +25,12 @@ export interface ProjectSettingsView {
   coordinator: { provider: string; model: string; modelName: string; efforts: Array<{ id: string; name: string }>; effort: string; lowest: string }
   /** 分支默认模型；null 就是没有自己定，照「模型安排」按难易选 */
   branchModel: NonNullable<ThreadProject['branchModel']> | null
+  /** 子 Agent 用的模型；null 就是没选过，和派它的分支一样 */
+  kidModel: NonNullable<ThreadProject['kidModel']> | null
   /** 同时最多几个 Agent 在干活：现在是几、没选过时是几、能选哪几档；short 是 DSH 给不了这么多时要写明的一句，给得了是空的 */
   agents: { now: number; usual: number; choices: readonly number[]; short: string }
-  /** 让分支派子 Agent、又没说几个时最多派几个：现在是几、没选过时是几、能选哪几档 */
-  kids: { now: number; usual: number; choices: readonly number[] }
+  /** 让分支派子 Agent、又没说几个时最多派几个：现在是几、没选过时是几、能选哪几档；free 是分支自己能不能定派不派，没开过就是关着 */
+  kids: { now: number; usual: number; choices: readonly number[]; free: boolean }
   /** 输入框里猜不猜他下一句（suggest.ts），没关过就是开着 */
   guess: boolean
   /** 这台电脑上现在能用的模型；读不到时是空的 */
@@ -54,15 +56,16 @@ export async function projectSettings(service: ThreadsService, id: string): Prom
       effort: coordinatorEffort(ids, project.coordinatorEffort), lowest: lowestEffort(ids),
     },
     branchModel: project.branchModel ?? null,
+    kidModel: project.kidModel ?? null,
     agents: { now: capOf(project), usual: CAP_DEFAULT, choices: CAP_CHOICES, short: shortOf(service.hostLimit.limits(project)) },
-    kids: { now: unsaidOf(project), usual: KIDS_UNSAID, choices: unsaidChoices(project) },
+    kids: { now: unsaidOf(project), usual: KIDS_UNSAID, choices: unsaidChoices(project), free: project.kidsFree === true },
     guess: !project.noGuess,
     groups,
   }
 }
 
 /** 改其中几样；没提到的不动。先全部核对完再存，有一样不对就什么都不改。 */
-export async function saveProjectSettings(service: ThreadsService, id: string, b: { icon?: unknown; iconColor?: unknown; coordinatorEffort?: unknown; branchModel?: unknown; maxAgents?: unknown; kidsUnsaid?: unknown; guess?: unknown; budget?: unknown; confirmed?: unknown }): Promise<void> {
+export async function saveProjectSettings(service: ThreadsService, id: string, b: { icon?: unknown; iconColor?: unknown; coordinatorEffort?: unknown; branchModel?: unknown; kidModel?: unknown; maxAgents?: unknown; kidsUnsaid?: unknown; kidsFree?: unknown; guess?: unknown; budget?: unknown; confirmed?: unknown }): Promise<void> {
   const project = projectOf(service, id), patch: Array<(p: ThreadProject) => void> = []
   if (typeof b.icon === 'string') {
     const icon = b.icon
@@ -80,15 +83,17 @@ export async function saveProjectSettings(service: ThreadsService, id: string, b
     // 选的就是最低一档：和没选一样，不记。以后换了模型，还是跟着那个模型的最低一档
     patch.push((p) => { if (want && want !== lowestEffort(ids)) p.coordinatorEffort = want; else delete p.coordinatorEffort })
   }
-  if (b.branchModel === null) patch.push((p) => { delete p.branchModel })
-  else if (b.branchModel !== undefined) {
-    const m = b.branchModel as { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
-    const provider = String(m.provider ?? ''), model = String(m.model ?? ''), reasoningEffort = String(m.reasoningEffort ?? '')
-    if (!provider || !model) throw new UserFacingError('缺少模型')
-    const found = await service.checkModel(provider, model, reasoningEffort)
-    if (typeof found === 'string') throw new UserFacingError(found)
-    // 没写强度的不替他补上默认那一档：空着的意思是“按难易选”
-    patch.push((p) => { p.branchModel = { provider, model, ...reasoningEffort && found.reasoningEffort ? { reasoningEffort } : {} } })
+  for (const which of ['branchModel', 'kidModel'] as const) {
+    if (b[which] === null) patch.push((p) => { delete p[which] })
+    else if (b[which] !== undefined) {
+      const m = b[which] as { provider?: unknown; model?: unknown; reasoningEffort?: unknown }
+      const provider = String(m.provider ?? ''), model = String(m.model ?? ''), reasoningEffort = String(m.reasoningEffort ?? '')
+      if (!provider || !model) throw new UserFacingError('缺少模型')
+      const found = await service.checkModel(provider, model, reasoningEffort)
+      if (typeof found === 'string') throw new UserFacingError(found)
+      // 没写强度的不替他补上默认那一档：空着的意思，分支是“按难易选”，子 Agent 是“用这个模型默认的”
+      patch.push((p) => { p[which] = { provider, model, ...reasoningEffort && found.reasoningEffort ? { reasoningEffort } : {} } })
+    }
   }
   if (b.maxAgents !== undefined) {
     const most = Number(b.maxAgents)
@@ -100,6 +105,10 @@ export async function saveProjectSettings(service: ThreadsService, id: string, b
     if (!unsaidChoices(project).includes(most)) throw new UserFacingError('没有这一档数量')
     // 选的就是默认的：和没选一样，不记
     patch.push((p) => { if (most === KIDS_UNSAID) delete p.kidsUnsaid; else p.kidsUnsaid = most })
+  }
+  if (typeof b.kidsFree === 'boolean') {
+    const on = b.kidsFree
+    patch.push((p) => { if (on) p.kidsFree = true; else delete p.kidsFree })
   }
   if (typeof b.guess === 'boolean') {
     const on = b.guess

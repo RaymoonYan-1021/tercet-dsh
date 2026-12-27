@@ -39,8 +39,11 @@ export function hooksFor(ctx: HostContext, service: ThreadsService) {
       const inbox = (agent as unknown as { inbox?: { nextTurn?: readonly unknown[] } }).inbox
       if (claimed.every(isKidNotice) && inbox?.nextTurn && !inbox.nextTurn.length && !(claimed.length && service.permit.leave(agent, claimed))) { service.wakeIfStuck(agent); return { kind: 'reject' } }
     }
-    let messages = claimed, prepared: Awaited<ReturnType<typeof service.prep.ensure>>, opening = step <= 1
-    const notes: unknown[] = []
+    // 帮手原地打转（kid-stuck.ts，平时什么都不做）：提醒它；提醒过还那样，收走工具让它收尾；还不肯收尾的，这一步不放行
+    const spin = service.kidStuck.step(agent, claimed)
+    if (spin.reject) return { kind: 'reject' }
+    let messages = claimed, prepared: Awaited<ReturnType<typeof service.prep.ensure>>, opening = step <= 1, owed: Awaited<ReturnType<typeof service.kidResults.owed>>
+    const notes: unknown[] = spin.note ? [spin.note] : []
     try {
       // 问话（asks.ts，平时什么都不做）：被一句问话、一句回答叫起来的那一轮只说话，下面开工要做的一样都不做；叫它的那一声拿掉，不给模型看
       const ask = await service.asks.beforeStep(agent, payload.turn, step, claimed as never)
@@ -133,12 +136,14 @@ export function hooksFor(ctx: HostContext, service: ThreadsService) {
         // 用户刚让它停、马上又说话：上一轮的帮手叫停了还没走干净，可能还在写副本，等它们走了再往下
         if (!await service.kids.gone(branch, 5000, payload.signal)) log.warn('帮手', `${branch.name}：开工时上一轮的帮手还没走干净`)
         // 之前派出去的帮手没做完就停了（它停过、预算用完过、DSH 重启过）：说清楚，免得它一直等。DSH 自己那条“被停下了”说的是同一件事，不说两遍
-        const owed = await service.kidResults.owed(agent, messages)
-        if (owed) { notes.push(owed.note); messages = messages.filter(m => !(isKidNotice(m) && owed.kids.has(m.source?.senderSessionId ?? ''))) }
+        // 插件自己接上的、用户点了“接着做”的这一轮，临时断了的那几个不在这里说：下面把它们叫回来，再一起说（kid-back.ts）
+        const cut = await service.kidResults.owed(agent, messages, service.kidBack.byPlugin(messages))
+        owed = cut
+        if (cut) { if (cut.note) notes.push(cut.note); messages = messages.filter(m => !(isKidNotice(m) && cut.kids.has(m.source?.senderSessionId ?? ''))) }
       }
       // 帮手（kids-wait.ts）：刚派出去的归它们做；结果来了，还有没有没做完的，一起告诉它。用户叫停、当场跟着停的那几个，这一句说过了，下次开工不再说
       const picked = branch && service.kidBlocked.picked(branch, messages)
-      const helped = branch && await service.kidsNote(branch, messages, opening, Boolean(picked))
+      const helped = branch && !owed?.back.length && await service.kidsNote(branch, messages, opening, Boolean(picked))
       if (helped) { const note = pluginNote(helped, '帮手的情况') as { id: string }; notes.push(note); await service.kidResults.covered(branch, note.id) }
       if (said.length) await (onlyFixes ? service.askStale(agent.id) : service.closeAsking(agent.id))
       if (asked) notes.push(pluginNote(onlyFixes ? `（插件提示，不是用户说的）你问的「${asked.slice(0, 200)}」还在等他答，卡片还在，不用再问一遍。改消息不是在回答它，别替他定；改后的话已经不用问了的，直接照做；要换个问法、多问几个的，重新问一次，会换掉原来那张卡片。` : `（插件提示，不是用户说的）用户上面这条是在你问「${asked.slice(0, 200)}」之前、或者刚问完就发的，他还没看到问题，这句话不是在回答它。照他的话做；问题里他没答到的，按你推荐的办，做完说一句怎么定的。猜错了会全白做的，才再问一次。`, '用户可能还没看到问题'))
@@ -176,6 +181,8 @@ export function hooksFor(ctx: HostContext, service: ThreadsService) {
       }
       // 他在卡片上答了停着等他的那几个帮手：这时把它们叫回来（kid-blocked.ts）
       if (branch && picked) notes.push(...await service.kidBlocked.callBack(agent, branch.id, picked, payload.signal))
+      // 断在半路的那几个，也这时叫回来：副本准备好了、基线核对过了，它们看到的就是现在的样子（kid-back.ts）
+      if (branch && owed?.back.length && !card.stop) notes.push(...await service.kidBack.resume(agent, branch.id, owed.back, payload.signal))
       // 准备到一半被用户停下了，和核对基线时一样办：这几条拿掉。不然他点的那一下还在收件箱里，下次他一开口，先照旧的那一下做一遍
       if (branch && opening) payload.signal?.throwIfAborted()
     } catch (error) {

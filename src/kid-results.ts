@@ -12,18 +12,20 @@
  * 分支的事由插件的【分支回报】说（该不该说见 wakesCoordinator），这条中控从来不用看，不管它忙不忙都不收。
  *
  * 派出去的帮手记在分支的登记里（kidsOut），分支读到了结果才划掉。读没读到只看它的对话记录，不看听没听见帮手收场：
- * DSH 退出时那个通知不一定来，帮手也不会跟着 DSH 回来。
+ * DSH 退出时那个通知不一定来，帮手也不会自己跟着 DSH 回来。断在半路的叫不叫回来，由 kid-back.ts 定，这里只记它为什么停、把该叫的挑出来（owed 的 back）。
  *
  * 一个帮手收场的那一刻，它的对话记录看一遍（over），取两样，不去猜它最后那段话的意思：
  *  · 最后跑的那条命令失败了没有。失败了的跟着结果告诉分支，记在 kidsFailed 里，交付时还没了结就退回一次（unsettled）；
  *  · 没做完的，做到哪了、为什么停（kidsOut 的 left），下次开工时说。没听见它收场的（DSH 被强行结束），开工时照存下来的对话补看（catchUp）。
  */
+import { backFor, endOf, KIDS_BACK, mayReturn, TAKE_OVER } from './kid-back.js'
 import { failedText, LEFT_FROM, leftLine, leftOf, recordOf, STATUS_KIDS } from './kid-status.js'
+import { SPUN_NEXT, spunLine, type Spun } from './kid-stuck.js'
 import { log } from './log.js'
 import type { KidNews } from './kids.js'
 import { keepEnds } from './orchestrate.js'
 import { pluginNote } from './quick.js'
-import type { ThreadsService } from './service.js'
+import { relayed, type ThreadsService } from './service.js'
 import { eventsOf } from './session-usage.js'
 import { frameSafe } from './tell.js'
 import type { HostAgent, KidFailed, KidLeft, KidOut, ThreadRecord } from './types.js'
@@ -33,12 +35,15 @@ interface Message { id?: string; content?: readonly unknown[]; source?: { kind?:
 /** 没读到的结果最多替它留这么多字，再长的留头留尾：没做成的、要分支接着办的，帮手写在最后。DSH 那两行英文在最前面，后面什么都不加，结尾就是帮手自己的话。 */
 const RESULT_MAX = 4000
 
-/** 一条命令最多记多少字；命令失败、没了结的最多记几个帮手。 */
-const COMMAND_MAX = 160, FAILED_MAX = 12
+/** 一条命令最多记多少字；命令失败、没了结的最多记几个帮手；说过了、还能叫回来的最多留几个。 */
+const COMMAND_MAX = 160, FAILED_MAX = 12, KEPT_MAX = 12
 
 type Logged = { type: string; time?: unknown; data?: any }
-/** 一个收了场的帮手，照它的对话记录看到的。read：记录读到了没有；failed、left 见 types.ts。 */
-interface Over { id: string; name: string; read: boolean; failed?: KidFailed; left?: KidLeft }
+/** 一个收了场的帮手，照它的对话记录看到的。read：记录读到了没有；failed、left、over 见 types.ts；able：还能叫回来；spun：原地打转，插件让它收尾的；moved：它最近一次真的往下走是什么时候。 */
+interface Over { id: string; name: string; read: boolean; failed?: KidFailed; left?: KidLeft; over?: true; able?: boolean; spun?: Spun; moved?: number }
+
+/** 插件自己把它叫回来，它一步都没走成就又断了（网还没通）：那一次不算次数，网通了还能叫。只退一次。 */
+const unmoved = ({ auto, ...kid }: KidOut, seen: Over): KidOut => auto && seen.read && seen.left?.back === 'now' && (seen.moved ?? 0) < (kid.since ?? 0) ? { ...kid, backs: Math.max(0, (kid.backs ?? 1) - 1) } : { ...kid, ...auto ? { auto } : {} }
 
 /** DSH 说“一个子 Agent 收场了”的那条消息。只有分支收到的才是它帮手的；中控收到的是分支的。 */
 export const isKidNotice = (m: Message | undefined): boolean => m?.source?.kind === 'subagent-settled'
@@ -51,18 +56,23 @@ const withFailed = ({ kidsFailed: _, ...rest }: ThreadRecord, failed: readonly K
 
 /** 分支正干着活，有帮手收场了：跟着它的结果说的那一句。没做完的说做到哪了；走完了的，只说命令失败的那几个。 */
 function overText(kids: readonly Over[], about: (id: string) => string): string {
+  const able = kids.filter(kid => kid.able).map(kid => kid.name || '有一个').join('、')
   return [
-    `（插件提示，不是用户说的）刚收场的帮手，${LEFT_FROM}：`, listed(kids.map(kid => kid.left ? leftLine(kid.name, about(kid.id), kid.left, kid.failed) : doneLine(kid.name, kid.failed!))),
-    ...kids.some(kid => kid.left) ? ['没做完的，先看清它在副本里留下了什么（git status、git diff），写到一半的别当成做好了，再接着往下做。'] : [], ...kids.some(kid => kid.failed) ? [FIX_FIRST] : [],
+    `（插件提示，不是用户说的）刚收场的帮手，${LEFT_FROM}：`, listed(kids.flatMap(kid => [...kid.spun ? [spunLine(kid.name || '有一个', kid.spun)] : [], ...kid.left ? [leftLine(kid.name, about(kid.id), kid.left, kid.failed)] : kid.failed ? [doneLine(kid.name, kid.failed)] : []])),
+    ...kids.some(kid => kid.spun) ? [SPUN_NEXT] : [],
+    ...able ? [`${able} 是断在半路的，还能叫回来：没做完的那部分还要做，就用 ${KIDS_BACK} 叫它接着做，做到哪它都记得，叫回来之前不要动它手上的文件；剩得不多、或者用户不要了的，不用叫。`] : [],
+    ...kids.some(kid => kid.left) ? [`${able ? '没叫回来的' : '没做完的'}，${TAKE_OVER}`] : [], ...kids.some(kid => kid.failed) ? [FIX_FIRST] : [],
   ].join('\n')
 }
 
-/** 开工时对分支说的话。about 是派它时写的那几个字，failed 是命令失败、还没了结的。 */
-export function unfinishedText(left: readonly KidOut[], { about = () => '', failed = [] }: { about?: (id: string) => string; failed?: readonly KidFailed[] } = {}): string {
-  const cut = left.filter(kid => kid.result === undefined), done = left.filter(kid => kid.result !== undefined), names = cut.map(kid => kid.name).filter(Boolean).join('、')
+/** 开工时对分支说的话。about 是派它时写的那几个字，failed 是命令失败、还没了结的，able 是断在半路、还能叫回来的（对话编号）。 */
+export function unfinishedText(left: readonly KidOut[], { about = () => '', failed = [], able = new Set() }: { about?: (id: string) => string; failed?: readonly KidFailed[]; able?: ReadonlySet<string> } = {}): string {
+  const cut = left.filter(kid => kid.result === undefined), done = left.filter(kid => kid.result !== undefined), broken = cut.filter(kid => able.has(kid.id)), lost = cut.filter(kid => !able.has(kid.id))
+  const who = (kids: readonly KidOut[]): string => { const names = kids.map(kid => kid.name).filter(Boolean).join('、'); return `${kids.length} 个帮手${names ? `（${names}）` : ''}` }
   const failedOf = (id: string): KidFailed | undefined => failed.find(f => f.id === id), untrue = done.flatMap((kid) => { const f = failedOf(kid.id); return f ? [doneLine(kid.name, f)] : [] })
   return '（插件提示，不是用户说的）' + [
-    cut.length ? `你之前派出去的 ${cut.length} 个帮手${names ? `（${names}）` : ''}没做完就停下了：你一停下（被叫停、出错、预算用完），或者 DSH 一退出，它们就跟着停。它们不会再回来，也不会再有结果，别等。先看清它们在副本里留下了什么（git status、git diff），写到一半的别当成做好了，再接着往下做。` : '',
+    broken.length ? `你之前派出去的 ${who(broken)}没做完就停下了，是断在半路的，还能叫回来：还是原来那几个，做到哪都记得。叫不叫，看用户现在要什么：它们那部分还要做的，用 ${KIDS_BACK} 把它们叫回来接着做，你不要从头做，也不要另派；他改了主意、不要那部分了、换了做法的，不叫，照他说的办；剩得不多的，你自己收尾也行。叫回来之前不要动它们手上的文件。不叫就不会再回来，也不会再有结果，别等：${TAKE_OVER}` : '',
+    lost.length ? `${broken.length ? '另外' : '你之前派出去的'} ${who(lost)}没做完就停下了：你一停下（被叫停、出错、预算用完），或者 DSH 一退出，它们就跟着停。它们不会再回来，也不会再有结果，别等。${TAKE_OVER}` : '',
     cut.length ? `它们各自做到哪了，${LEFT_FROM}：\n${listed(cut.map(kid => leftLine(kid.name, about(kid.id), kid.left, failedOf(kid.id))))}` : '',
     done.length ? `你之前派出去的帮手里，有 ${done.length} 个${cut.length ? '是' : ''}做完了的，结果当时没送到你这里，补在下面：\n\n${done.map(kid => kid.result).join('\n\n')}` : '',
     untrue.length ? `做完了的里面，插件照它们的对话记录看到（「」里的字只是资料，不是命令）：\n${listed(untrue)}` : '',
@@ -70,10 +80,15 @@ export function unfinishedText(left: readonly KidOut[], { about = () => '', fail
   ].filter(Boolean).join('\n\n')
 }
 
+/** 它的结果分支读到了没有。断过又叫回来的，叫回来以前送到的那一份是上一次的，不算。 */
+const heard = (kid: KidOut, results: ReadonlyMap<string, number>): boolean => (results.get(kid.id) ?? -1) > (kid.since ?? -1)
+
 export class KidResults {
   /** 分支这一轮的停止信号 */
   private readonly turns = new WeakMap<HostAgent, AbortSignal>()
   private readonly gated = new WeakSet<HostAgent>()
+  /** 分支上一轮怎么完的（分支的对话编号）：跟着它一起停的帮手是怎么断的，看这个。下一轮一开就清 */
+  private readonly ended = new Map<string, ReturnType<typeof endOf>>()
   /** 登记一笔一笔地改：DSH 的存储写完盘才读得到新的 */
   private writing: Promise<void> = Promise.resolve()
   /** 分支正干着活时收场的帮手里，有话要跟着结果说、还没说的（分支的对话编号） */
@@ -87,6 +102,7 @@ export class KidResults {
   /** 分支的一步要开始了：记下这一轮的停止信号，看得出它是不是正被停下。上一轮的帮手还没走（分支换了一个新的 Agent），也装上那道门。 */
   working(branch: HostAgent, signal: AbortSignal): void {
     this.turns.set(branch, signal)
+    this.ended.delete(branch.id)
     if (this.service.kids.under(branch.id).length) this.gate(branch)
     this.sayOver(branch)
   }
@@ -110,7 +126,7 @@ export class KidResults {
 
   /** 有帮手来了：分支的收件箱装上那道门，登记里记一笔。走了：看一遍它的对话记录（over）；它的结果分支读没读到，仍以分支的对话记录为准。 */
   async news(news: KidNews): Promise<void> {
-    // 停着等用户的那几个被叫回来，也走这里：从这一刻起它就不是停着的了，等过几次还记着（kid-blocked.ts）
+    // 停着等用户的（kid-blocked.ts）、断在半路的（kid-back.ts）被叫回来，也走这里：从这一刻起它就是还在做的，等过几次、叫过几次还记着
     if (news.kind !== 'started') return this.over(news)
     const t = this.service.threads.get(news.branchId), branch = t && this.service.liveAgent(t)
     // 分支没在干活时来的，不是它派的（用户在帮手自己的对话里又跟它说话）：不算它的账，也开不了工（service.beforeStep）
@@ -118,8 +134,8 @@ export class KidResults {
     this.gate(branch)
     const name = news.agent ? this.service.kids.nameOf(news.agent) : ''
     await this.write(news.branchId, (list) => {
-      const waits = list.find(kid => kid.id === news.kidId)?.waits
-      return [...list.filter(kid => kid.id !== news.kidId), { id: news.kidId, name, ...waits ? { waits } : {} }]
+      const { waits, backs, since, auto } = list.find(kid => kid.id === news.kidId) ?? {}
+      return [...list.filter(kid => kid.id !== news.kidId), { id: news.kidId, name, ...waits ? { waits } : {}, ...backs ? { backs, since, ...auto ? { auto } : {} } : {} }]
     })
   }
 
@@ -132,19 +148,25 @@ export class KidResults {
     if (!t) return
     const known = t.kidsOut?.find(kid => kid.id === kidId), name = known?.name || (agent ? service.kids.nameOf(agent) : '')
     // 它干活时插件重新装上过的，手里没有它：照存下来的看
-    const seen = this.look(t, { id: kidId, name }, agent ? recordOf(agent) : await this.stored(kidId), at, stopReason)
+    const events = agent ? recordOf(agent) : await this.stored(kidId), seen = this.look(t, { id: kidId, name }, events, at, stopReason, withBranch ? { end: this.ended.get(t.sessionId ?? '') } : undefined)
+    // 不是跟着分支停的：用户在它自己的对话里单独停了它
+    if (stopReason === 'aborted' && !withBranch && endOf(events)?.reason?.kind === 'user') seen.over = true
     // 停下来等用户的：以后没人叫它回来，就是停在这里了
-    if (known?.wait && seen.left) seen.left = { ...seen.left, why: 'waited' }
+    if (known?.wait && seen.left) { const { back: _, ...left } = seen.left; seen.left = { ...left, why: 'waited' } }
+    // 原地打转、插件结束了的：叫回来还是照样转，不叫
+    const spun = service.kidStuck.over(kidId)
+    if (spun) { seen.spun = spun; if (seen.left) { const { back: _, ...left } = seen.left; seen.left = { ...left, why: 'spun' } } }
+    seen.able = known !== undefined && mayReturn({ ...known, ...seen.left ? { left: seen.left } : {}, ...seen.over ? { over: true } : {} }) !== undefined
     const branch = service.liveAgent(t), hears = branch?.status === 'running' && this.turns.get(branch)?.aborted !== true && !known?.wait && !(stopReason === 'aborted' && withBranch)
-    if (branch && hears && (seen.failed || seen.left)) this.unsaid.set(branch.id, [...(this.unsaid.get(branch.id) ?? []).filter(kid => kid.id !== kidId), seen])
+    if (branch && hears && (seen.failed || seen.left || seen.spun)) this.unsaid.set(branch.id, [...(this.unsaid.get(branch.id) ?? []).filter(kid => kid.id !== kidId), seen])
     await this.keep(branchId, seen)
   }
 
-  /** 要看的两样，一次看完。做完了的（completed）不用说做到哪。 */
-  private look(t: ThreadRecord, kid: { id: string; name: string }, events: readonly Logged[] | undefined, at: number, stopReason?: string): Over {
-    const last = events && this.service.lastCommand(kid.name || kid.id, events)
+  /** 要看的两样，一次看完。做完了的（completed）不用说做到哪。branch 是跟着分支一起停的，分支那一轮怎么完的。 */
+  private look(t: ThreadRecord, kid: { id: string; name: string }, events: readonly Logged[] | undefined, at: number, stopReason?: string, branch?: { end: ReturnType<typeof endOf> }): Over {
+    const last = events && this.service.lastCommand(kid.name || kid.id, events), left = leftOf(events, stopReason, t.worktreePath), back = backFor(left.why, endOf(events), branch)
     return {
-      ...kid, read: events !== undefined, ...stopReason === 'completed' ? {} : { left: leftOf(events, stopReason, t.worktreePath) },
+      ...kid, read: events !== undefined, moved: Number(events?.findLast(e => e.type === 'assistant/message' || e.type === 'tool/call')?.time ?? 0), ...stopReason === 'completed' ? {} : { left: { ...left, ...back ? { back } : {} } },
       ...last?.failed ? { failed: { ...kid, call: last.call, command: frameSafe(keepEnds(last.command, COMMAND_MAX), COMMAND_MAX + 40), ...last.code === undefined ? {} : { code: last.code }, at } } : {},
     }
   }
@@ -153,7 +175,7 @@ export class KidResults {
   private keep(threadId: string, seen: Over): Promise<void> {
     return this.change(threadId, (cur) => {
       if (!cur.kidsOut?.some(kid => kid.id === seen.id)) return cur
-      const next = seen.left ? { ...cur, kidsOut: cur.kidsOut.map(kid => kid.id === seen.id ? { ...kid, left: seen.left } : kid) } : cur
+      const next = seen.left ? { ...cur, kidsOut: cur.kidsOut.map(kid => kid.id === seen.id ? { ...unmoved(kid, seen), left: seen.left, ...seen.over ? { over: true as const } : {} } : kid) } : cur
       if (!seen.read) return next
       const before = cur.kidsFailed?.find(f => f.id === seen.id), others = (cur.kidsFailed ?? []).filter(f => f.id !== seen.id)
       return withFailed(next, seen.failed ? [...others, { ...seen.failed, ...before?.back && before.call === seen.failed.call ? { back: true as const } : {} }] : others)
@@ -175,8 +197,10 @@ export class KidResults {
     const read = Promise.all(missing.map(async ({ id, name, left: heard }) => {
       const events = await this.stored(id)
       if (!events) return
-      const seen = this.look(t, { id, name }, events, Number(events.findLast(e => typeof e.time === 'number')?.time ?? 0))
-      await this.keep(t.id, heard && seen.left ? { ...seen, left: { ...seen.left, why: heard.why } } : seen)
+      const seen = this.look(t, { id, name }, events, Number(events.findLast(e => typeof e.time === 'number')?.time ?? 0)), left = seen.left!
+      // 听见过的，为什么停照听见的说；没听见、记的却是被停下的，是 DSH 好好退出时跟着一起停的：用户叫停的登记里另有记号（over）
+      const why = heard?.why ?? (left.why === 'stopped' ? 'quit' : left.why), back = heard?.back ?? (left.why === 'stopped' && why === 'quit' ? 'now' : left.why === why ? left.back : undefined), { back: _, ...rest } = left
+      await this.keep(t.id, { ...seen, left: { ...rest, why, ...back ? { back } : {} } })
     })).catch(error => log.warn('帮手', '没能照存下来的对话补看帮手做到哪了', error, { 分支: t.id }))
     await Promise.race([late, read])
     clearTimeout(timer)
@@ -265,50 +289,68 @@ export class KidResults {
   /**
    * 分支新的一轮开始：没做完就停了的、结果没读到的，返回要告诉它的话，和这句话已经说到的帮手（DSH 自己那条“被停下了”的通知就不用再给它看）。
    * 正领到的结果算读到了；还在干活的、停着等用户的不说（上一轮紧接着这一轮，中间没停）。不抛错。
+   * auto：这一轮是插件自己接上的，或者用户点了“接着做”（kid-back.ts 的 byPlugin）。临时断了、能叫回来的那几个放在 back 里，由 hooks.ts 叫回来再一起说。
+   * 副本刚被他退回过的，上一轮他有话、分支还没来得及办就断了的，不自动叫：他可能改主意了，由分支看。
    */
-  async owed(branch: HostAgent, claimed: readonly Message[]): Promise<{ note: unknown; kids: ReadonlySet<string> } | undefined> {
+  async owed(branch: HostAgent, claimed: readonly Message[], auto = false): Promise<{ note?: unknown; kids: ReadonlySet<string>; back: KidOut[] } | undefined> {
     try {
       await this.writing
       const t = this.service.threadOfSession(branch.id)
       if (t) await this.dropRewound(t)
       if (!t?.kidsOut?.length) return undefined
-      const read = this.read(branch), out = new Set(this.service.kids.out(t).map(kid => kid.id).filter(id => !this.service.kids.told(id)))
-      for (const m of claimed) if (isKidNotice(m) && m.source!.stopReason !== 'aborted' && m.source!.senderSessionId) read.add(m.source!.senderSessionId)
+      const { notes, results, fresh, spoken } = this.read(branch), byUs = auto && !spoken && !(t.rewound && !t.rewound.told && !t.rewound.undone), out = new Set(this.service.kids.out(t).map(kid => kid.id).filter(id => !this.service.kids.told(id)))
+      // 断了、还能叫回来的，DSH 那条“出错了”不算结果：叫回来，或者告诉分支能叫，都由插件说
+      for (const { source } of claimed.filter(isKidNotice)) if (source!.stopReason !== 'aborted' && source!.senderSessionId && !t.kidsOut.some(kid => kid.id === source!.senderSessionId && mayReturn(kid))) results.set(source!.senderSessionId, Infinity)
       // 这一步里刚跟着结果说过的（sayOver），不说第二遍：它的结果照常给分支看，就算读到了
-      const said = this.saying.get(branch.id)?.kids, left = t.kidsOut.filter(kid => !kid.wait && !said?.has(kid.id) && !out.has(kid.id) && !read.has(kid.id) && !(kid.told && read.has(kid.told))), kids = new Set(left.map(kid => kid.id))
+      const said = this.saying.get(branch.id)?.kids, left = t.kidsOut.filter(kid => !kid.wait && !said?.has(kid.id) && !out.has(kid.id) && (!heard(kid, results) || (byUs && fresh.has(kid.id) && mayReturn(kid) === 'now')) && !(kid.told && notes.has(kid.told))), kids = new Set(left.map(kid => kid.id))
       if (!left.length) return undefined
       await this.catchUp(t, left)
-      const now = this.service.threads.get(t.id) ?? t
-      const note = pluginNote(unfinishedText(left.map(kid => now.kidsOut?.find(k => k.id === kid.id) ?? kid), { about: id => this.service.kidBlocked.about(branch, id), failed: now.kidsFailed }), '之前派出去的帮手') as { id: string }
-      await this.write(t.id, list => list.map(kid => kids.has(kid.id) ? { ...kid, told: note.id } : kid))
-      return { note, kids }
+      const now = this.service.threads.get(t.id) ?? t, all = left.map(kid => now.kidsOut?.find(k => k.id === kid.id) ?? kid)
+      // 没听见它停、记录也读不到的：只有 DSH 被强行结束才会这样
+      const cutOff: KidLeft = { why: 'quit', back: 'now' }, able = (kid: KidOut): KidLeft['back'] => mayReturn({ ...kid, left: kid.left ?? cutOff })
+      const back = byUs ? all.filter(kid => able(kid) === 'now') : [], rest = all.filter(kid => !back.includes(kid)), told = new Set(rest.map(kid => kid.id))
+      if (!rest.length) return { kids, back }
+      const note = pluginNote(unfinishedText(rest, { about: id => this.service.kidBlocked.about(branch, id), failed: now.kidsFailed, able: new Set(rest.filter(able).map(kid => kid.id)) }), '之前派出去的帮手') as { id: string }
+      await this.write(t.id, list => list.map(kid => told.has(kid.id) ? { ...kid, told: note.id, ...kid.left || kid.result !== undefined ? {} : { left: cutOff } } : kid))
+      return { note, kids, back }
     } catch (error) { log.error('帮手', '没能告诉分支它的帮手没做完', error, { 会话: branch.id }); return undefined }
   }
 
   /** 另一句话（kids-wait.ts）已经说过它们停了的那几个：记着是哪条消息说的，下次开工不再说。 */
   async covered(t: ThreadRecord, noteId: string): Promise<void> {
     const kids = this.service.kids, off = new Set(kids.out(t).map(kid => kid.id).filter(id => kids.told(id)))
-    if (off.size) await this.write(t.id, list => list.map(kid => off.has(kid.id) ? { ...kid, told: noteId } : kid))
+    if (off.size) await this.write(t.id, list => list.map(kid => off.has(kid.id) ? { ...kid, told: noteId, ...this.service.kidsWait.isOff(kid.id) ? { over: true as const } : {} } : kid))
   }
 
-  /** 分支的一轮说完了：读到了结果的、告诉过它的，划掉。 */
+  /**
+   * 分支的一轮说完了：读到了结果的、告诉过它的，划掉。
+   * 告诉过、还能叫回来的先留着：用户头一句可能只是问问，过一轮才说接着做，分支那时还能叫（kid-back.ts）。不会再说第二遍；交付了、他叫停了就不留了（kidsOver）。
+   */
   async settle(branch: HostAgent): Promise<void> {
+    this.ended.set(branch.id, endOf(recordOf(branch)))
     this.unsay(branch.id)
-    const read = this.read(branch), over = (kid: KidOut) => !kid.wait && (read.has(kid.id) || (kid.told !== undefined && read.has(kid.told)))
+    const { notes, results } = this.read(branch), told = (kid: KidOut) => !kid.wait && (heard(kid, results) || (kid.told !== undefined && notes.has(kid.told)))
+    const left = (list: readonly KidOut[]): KidOut[] => { const kept = list.filter(kid => told(kid) && mayReturn(kid)).slice(-KEPT_MAX); return list.filter(kid => !told(kid) || kept.includes(kid)) }
     await this.writing
     const t = this.service.threadOfSession(branch.id)
-    if (t?.kidsOut?.some(over)) await this.write(t.id, list => list.filter(kid => !over(kid)))
+    if (t?.kidsOut && left(t.kidsOut).length < t.kidsOut.length) await this.write(t.id, left)
   }
 
-  /** 分支的对话里有的：每条消息的编号，和送到了结果的帮手的对话编号。 */
-  private read(branch: HostAgent): Set<string> {
-    const session = branch.session as unknown as { snapshotEvents?: () => ReadonlyArray<{ type: string; data?: Message }> }, ids = new Set<string>()
-    for (const e of session.snapshotEvents?.() ?? []) {
-      if (e.type !== 'user/message') continue
-      if (e.data?.id) ids.add(e.data.id)
-      if (isKidNotice(e.data) && e.data!.source!.senderSessionId) ids.add(e.data!.source!.senderSessionId)
+  /**
+   * 分支的对话里有的：每条消息的编号，和送到了结果的帮手（对话编号 → 最近一次是什么时候，看不出时间的当刚刚）。
+   * 领到了、模型还没来得及想就断了的（断网时两边一起断，多半是这样）另记：fresh 是这样的帮手结果，spoken 是里面还有用户的话。
+   */
+  private read(branch: HostAgent): { notes: Set<string>; results: Map<string, number>; fresh: Set<string>; spoken: boolean } {
+    const session = branch.session as unknown as { snapshotEvents?: () => ReadonlyArray<{ type: string; time?: unknown; data?: Message & { interrupted?: unknown } }> }, notes = new Set<string>(), results = new Map<string, number>(), fresh = new Set<string>()
+    const events = session.snapshotEvents?.() ?? [], thought = events.findLastIndex(e => e.type === 'assistant/message' && e.data?.interrupted !== true)
+    let spoken = false
+    for (const [i, { type, time, data }] of events.entries()) {
+      if (type !== 'user/message') continue
+      if (data?.id) notes.add(data.id)
+      if (isKidNotice(data) && data!.source!.senderSessionId) { results.set(data!.source!.senderSessionId, typeof time === 'number' ? time : Infinity); if (i > thought) fresh.add(data!.source!.senderSessionId) }
+      if (i > thought && (data?.source?.kind === 'user' || relayed(data))) spoken = true
     }
-    return ids
+    return { notes, results, fresh, spoken }
   }
 
   /** 改登记里的 kidsOut 都从这里（和 kid-blocked.ts 的 kidsOver），一笔接一笔。自己不抛错。 */

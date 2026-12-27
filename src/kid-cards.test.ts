@@ -92,10 +92,10 @@ describe('客气地问的：弹卡片，点了头才派', () => {
     expect(seen?.[0]).toBe(POLITE); expect(seen?.at(-1)).toContain('说一句等他定'); expect(x.options()).toEqual(['派 6 个', '不派，它自己做']); expect(x.try(1)).toBe(0)
     await x.click('派 6 个'); expect(x.try(9)).toBe(6)
   })
-  it('点“派 6 个”：就派 6 个，记着是点的；告诉分支的只有能派几个', async () => {
+  it('点“派 6 个”：就派 6 个，记着是点的；告诉分支的只有能派几个、怎么分', async () => {
     const x = await setup(); await x.tell(POLITE)
     const seen = await x.click('派 6 个')
-    expect(seen).toEqual(['派 6 个', '（插件提示，不是用户说的）这件活可以派帮手，最多 6 个。'])
+    expect(seen).toEqual(['派 6 个', expect.stringMatching(/^（插件提示，不是用户说的）这件活可以派帮手，最多 6 个。.*平均分成 6 堆/)])
     expect(x.t()).toMatchObject({ status: 'working', kidCards: [{ how: 'click', count: 6 }] }); expect(x.try(9)).toBe(6)
   })
   it('点“不派”：自己做，这句话不再弹；他改了那句的错字也不弹', async () => {
@@ -117,7 +117,7 @@ describe('客气地问的：弹卡片，点了头才派', () => {
     }
     expect(await later('好')).toEqual(['好', 5, true, 'typed']); expect(await later('派 2 个')).toEqual(['派 2 个', 2, true, 'typed'])
     expect(await later('不用')).toEqual(['不用', 0, true, 'typed']); expect(await later('标题用蓝色')).toEqual(['标题用蓝色', 0, true, 'typed'])
-    expect(await later('派 4 个子 agent 去查')).toEqual(['派 4 个子 agent 去查', 4, false, undefined])
+    expect(await later('派 4 个子 agent 去查')).toEqual(['派 4 个子 agent 去查', 4, true, undefined])
   })
   it('他看到卡片之前就排着的话：卡片留着，先办那几句；之后再点，照样派。那几句里说了不要派的，卡片收走', async () => {
     const x = await setup(); await x.tell('能不能派 3 个子 agent 去查登录')
@@ -207,7 +207,7 @@ describe('点卡片只在这一处算数', () => {
 
 describe('要的比放得下的多', () => {
   it('放得下的不弹，当场派；比上限还多的弹：先派放得下的、上限调高了、不派', async () => {
-    const x = await setup(); expect(await x.tell('派 7 个子 agent 去做')).toEqual(['派 7 个子 agent 去做']); expect(x.card()).toBeUndefined(); expect(x.try(9)).toBe(7)
+    const x = await setup(); expect(await x.tell('派 7 个子 agent 去做')).toEqual(['派 7 个子 agent 去做', expect.stringContaining('最多派 7 个帮手')]); expect(x.card()).toBeUndefined(); expect(x.try(9)).toBe(7)
     const y = await setup(); expect(await y.tell('派 9 个子 agent 去做')).toBeUndefined()
     expect(y.card()).toEqual({
       question: '要派 9 个子 Agent，现在只放得下 7 个：这个项目同时最多 8 个 Agent 在干活，分支自己也算一个。怎么办？\n说的是你这条：“派 9 个子 agent 去做”',
@@ -219,7 +219,7 @@ describe('要的比放得下的多', () => {
     const x = await setup(); await x.tell('派 9 个子 agent 去做')
     expect(await x.click('上限调高了，派 9 个')).toBeUndefined(); expect(x.card()!.question).toMatch(/^还是放不下。/); expect(x.try(1)).toBe(0)
     await x.h.projects.update('p', (p: any) => ({ ...p, maxAgents: 12 }))
-    expect(await x.click('上限调高了，派 9 个')).toEqual(['上限调高了，派 9 个', '（插件提示，不是用户说的）这件活可以派帮手，最多 9 个。']); expect(x.try(20)).toBe(9)
+    expect(await x.click('上限调高了，派 9 个')).toEqual(['上限调高了，派 9 个', expect.stringContaining('这件活可以派帮手，最多 9 个。')]); expect(x.try(20)).toBe(9)
   })
   it('没点、打字说调好了，也一样', async () => {
     const x = await setup(); await x.tell('派 9 个子 agent 去做'); await x.h.projects.update('p', (p: any) => ({ ...p, maxAgents: 16 }))

@@ -39,6 +39,9 @@ export const SEND_TRIES = 3
 /** 自己接着做时对分支说的话 */
 export const PICK_UP_TEXT = '刚才被打断了（DSH 重启，或者网络出了错）。先看清单、任务书和用户最后交代的事还差什么，接着做完并验证，再交付；真做不下去，就用 thread_ask_user 说清楚卡在哪。'
 
+/** 用户点了“接着做”时对分支说的话 */
+export const GO_ON_TEXT = '用户点了“接着做”。先看清单和任务书还差什么，做完并验证，再交付；真做不下去，就用 thread_ask_user 说清楚卡在哪。'
+
 /** 过一会儿多半就好的：被限流、对方服务器出错、超时、网络断了、回了个空的 */
 const PASSING: readonly string[] = ['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'STREAM_CLOSED', 'EMPTY_RESPONSE']
 

@@ -91,8 +91,8 @@ export class KidFiles {
     ].join('\n')
   }
 
-  /** 分支闲下来了，没有停着等用户的帮手：这一批就完了。 */
-  settle(agent: HostAgent): void { const t = this.service.threadOfSession(agent.id); if (t && !waitingIn(t).length) this.books.delete(t.id) }
+  /** 分支闲下来了，没有停着等用户的、临时断了还会叫回来的帮手：这一批就完了。 */
+  settle(agent: HostAgent): void { const t = this.service.threadOfSession(agent.id); if (t && !waitingIn(t).length && !this.service.kidBack.broke(agent)) this.books.delete(t.id) }
 
   /** 读到别人改过的文件：说一声。别人没再改过的，不说第二遍。 */
   private heads(book: Book, file: Kept, me: string, branch: boolean): unknown {

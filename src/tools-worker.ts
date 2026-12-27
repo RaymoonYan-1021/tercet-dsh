@@ -14,6 +14,7 @@ import { registerShowTool } from './tools-show.js'
 import { registerFramesTool } from './tools-frames.js'
 import { registerEarlierTool } from './tools-earlier.js'
 import { registerKidTellTool } from './tools-kid-tell.js'
+import { registerKidBackTool } from './tools-kid-back.js'
 
 
 /** 读出要问的问题，太长的截短。 */
@@ -101,6 +102,7 @@ export function registerWorkerTools(ctx: HostContext, threads: ThreadsService): 
   registerFramesTool(ctx, threads, requireThread)
   registerEarlierTool(ctx, threads)
   registerKidTellTool(ctx, threads)
+  registerKidBackTool(ctx, threads)
 
   mountTool(ctx, textTool({
     name: 'thread_ask',

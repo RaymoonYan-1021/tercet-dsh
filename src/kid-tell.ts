@@ -163,7 +163,7 @@ export class KidTell {
   }
 
   /** 这个分支派过的帮手：编号、名字、派它时写的那几个字。 */
-  private mine(branch: HostAgent, t: ThreadRecord): Kid[] {
+  mine(branch: HostAgent, t: ThreadRecord): Kid[] {
     const all = new Map<string, Kid>()
     for (const { type, data } of this.events(branch)) if (type === 'subagent/catalog' && data?.childId) all.set(data.childId, { id: data.childId, name: `${t.name}/${data.name ?? String(data.childId).slice(0, 8)}`, label: typeof data.label === 'string' ? data.label : '' })
     for (const kid of [...t.kidsOut ?? [], ...this.service.kids.out(t).map(a => ({ id: a.id, name: this.service.kids.nameOf(a) }))]) all.set(kid.id, { label: '', ...all.get(kid.id), id: kid.id, name: kid.name || all.get(kid.id)?.name || kid.id.slice(0, 8) })
@@ -185,6 +185,7 @@ export class KidTell {
     const id = randomUUID()
     let words: KidWord[] = []
     await this.write(threadId, (list) => { words = fresh(); const these = new Set(words); return list.map(w => these.has(w) ? { ...w, offered: id } : w) })
+    if (words.length) this.service.kidStuck.fresh(kid.id) // 要求变了：之前打没打转都从头看
     return words.length ? { ...pluginNote(wordsText(words), '用户中途改了要求') as object, id } : undefined
   }
 
@@ -207,7 +208,7 @@ export class KidTell {
 }
 
 /** “给谁”认成哪几个：全名、最后一段、派它时写的那几个字都认，一字不差才算；什么都没写就是全部。对不上的、一个名字对着几个的，不替它猜。 */
-function pick(mine: readonly Kid[], to: readonly string[]): { kids: Kid[]; wrong: string[] } {
+export function pick(mine: readonly Kid[], to: readonly string[]): { kids: Kid[]; wrong: string[] } {
   if (!to.length) return { kids: [...mine], wrong: [] }
   const kids = new Set<Kid>(), wrong: string[] = []
   for (const asked of to.slice(0, TO_MAX)) {

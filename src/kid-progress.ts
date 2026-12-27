@@ -32,8 +32,8 @@ export function progressOf(kid: HostAgent, now = Date.now()): string {
     const since = Number((kid.session?.header as { createdAt?: unknown } | undefined)?.createdAt)
     return `${since > 0 ? `派出去 ${lasted(now - since)}了，` : ''}别的这会儿读不到`
   }
-  // 停下来等过用户的，叫回来以后从头看：那以前被挡在登录页，说的已经不是现在了
-  const all = events.filter(e => e.type === 'tool/call'), waited = all.findLastIndex(e => e.data?.name === WAIT_TOOL), calls = all.slice(waited + 1), last = calls.at(-1), effort = effortOf(events, now)
+  // 停下来等过用户的、断过又叫回来的，从叫回来以后看：那以前被挡在登录页、正跑着的命令，说的已经不是现在了
+  const all = events.filter(e => e.type === 'tool/call'), again = events.findLastIndex(e => e.type === 'turn/start'), waited = Math.max(all.findLastIndex(e => e.data?.name === WAIT_TOOL), events.slice(0, Math.max(0, again)).filter(e => e.type === 'tool/call').length - 1), calls = all.slice(waited + 1), last = calls.at(-1), effort = effortOf(events, now)
   if (!last) return `${effort}；${waited < 0 ? '还没用过工具' : '刚接着做'}`
   const results = new Map(events.filter(e => e.type === 'tool/result').map(e => [e.data?.message?.toolCallId, e.data?.message])), signalAt = (i: number): string => signalOf(calls[i].data?.name, calls[i].data?.arguments, results.get(calls[i].data?.callId)), did = (i: number): string => actionOf(calls[i].data?.name, calls[i].data?.arguments)
   // 最后一样还没有结果，就看它前面做完的那一样
@@ -73,11 +73,12 @@ export class KidProgress {
     })
   }
 
-  /** 分支闲下来了：它的帮手都跟着停。没有停着等用户的，这一批就完了。 */
+  /** 分支闲下来了：它的帮手都跟着停。没有停着等用户的，这一批就完了；临时断的先不清，叫回来的接着数（news），没叫、另派了新的就从头数。 */
   async settle(agent: HostAgent): Promise<void> {
     const { service } = this, t = service.threadOfSession(agent.id)
     if (!t || waitingIn(t).length) return
     this.ours.delete(t.id)
+    if (this.service.kidBack.broke(agent)) return
     if (t.kidsNow) await service.threads.update(t.id, (cur) => { if (waitingIn(cur).length) return cur; const { kidsNow: _, ...rest } = cur; return rest })
   }
 

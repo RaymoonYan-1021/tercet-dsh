@@ -38,12 +38,16 @@ type Waiting = KidOut & { wait: KidWaiting }
 /** 他在卡片上点的：go 是办好了，不是就是不办了；kids 是那张卡片上等着的几个。 */
 interface Picked { go: boolean; kids: Waiting[] }
 type Message = { id?: string; content?: unknown; source?: { kind?: string; rpcId?: string } }
+/** 叫一个帮手回来，叫成了没有：full 是项目里同时干活的满了，lost 是 DSH 说读不到它的对话，later 是别的原因。 */
+export interface Reached { how: 'back' | 'full' | 'lost' | 'later'; error?: unknown }
 
 /** 停着等用户的帮手。 */
 export const waitingIn = (t: Pick<ThreadRecord, 'kidsOut'> | undefined): Waiting[] => (t?.kidsOut ?? []).filter((kid): kid is Waiting => kid.wait !== undefined)
 const notWaiting = ({ wait: _, ...kid }: KidOut): KidOut => kid
-/** 这件活到此为止（交付了、标成已完成了、他叫停了）：他让派帮手的那句话不再算数，停着等他的也不再等。它们从此算没做完的，分支下次开工时会知道（kid-results.ts）。 */
-export const kidsOver = <T extends Pick<ThreadRecord, 'kidsOut'>>(t: T, at = Date.now()): T & { kidsEndedAt: number } => ({ ...t, kidsEndedAt: at, kidsNow: undefined, ...waitingIn(t).length ? { kidsOut: t.kidsOut!.map(notWaiting) } : {} })
+/** 不再等它，也不再叫它回来（kid-back.ts）。 */
+const letGo = (kid: KidOut): KidOut => ({ ...notWaiting(kid), over: true })
+/** 这件活到此为止（交付了、标成已完成了、他叫停了）：他让派帮手的那句话不再算数，停着等他的也不再等，断了的也不再叫回来。它们从此算没做完的，分支下次开工时会知道（kid-results.ts）。 */
+export const kidsOver = <T extends Pick<ThreadRecord, 'kidsOut'>>(t: T, at = Date.now()): T & { kidsEndedAt: number } => ({ ...t, kidsEndedAt: at, kidsNow: undefined, ...t.kidsOut?.length ? { kidsOut: t.kidsOut.map(letGo) } : {} })
 /** 有帮手停着时，不能动这个分支的副本、包和状态：给人看的那句。then 是答完了再做什么，who 是读这句话的人怎么称呼用户。卡片这会儿不一定摆着（分支自己出了错、停下了），要说清怎么让它出来。 */
 export const answerFirst = (t: Pick<ThreadRecord, 'status' | 'pendingQuestion'>, then: string, who = '你'): string => `这个分支派的子 Agent 还停着等${who}办事：先在它的对话里${t.status === 'waiting-user' && t.pendingQuestion?.kids && !t.pendingQuestion.answered ? '' : '说句话，让卡片出来，再'}把那张卡片答了，等子 Agent 做完${then}。`
 /** 说给分支听的：谁停着、等什么。 */
@@ -65,8 +69,8 @@ const backText = ({ wait }: Waiting, go: boolean): string => `${NOTE}你停下�
   : `他在卡片上点了“${SKIP}”：这一步他不办了。不要再试，也不要换别的办法绕过去；用手上已经有的把你这件事收尾，在最后的回答里写清拿到了什么、缺了什么。`)
 
 export class KidBlocked {
-  /** 正在把帮手叫回来的项目：这一会儿 DSH 的上限就要给它们留出位置（dispatch.ts） */
-  readonly calling = new Set<string>()
+  /** 正在把帮手叫回来的项目，各有几处在叫：这一会儿 DSH 的上限就要给它们留出位置（dispatch.ts） */
+  readonly calling = new Map<string, number>()
   constructor(private readonly service: ThreadsService) {}
 
   /** 分支派它时写的那几个字（“查第 3 个网站”），收拾过的；没写就是空的。卡片和对话下面那几行进度都用它：用户认得的是交代过的事，不是编号。 */
@@ -122,9 +126,32 @@ export class KidBlocked {
   }
 
   /**
-   * 他点过了：把停着的那几个叫回来，返回要告诉分支的。在分支自己的一步里叫（hooks.ts）：分支没在干活，帮手的一步是不放行的。
-   * 和派新的一样占项目的位置（dispatch.ts）：放不下的这会儿叫不动，上限是他定的，他点了也不能超。
+   * 把几个收了场的帮手叫回来：停着等用户的（下面），断在半路的（kid-back.ts），都走这里。返回的和给的一个一个对着。
+   * 只能在分支自己的一步里叫：分支没在干活，帮手的一步是不放行的。
+   * 和派新的一样占项目的位置（dispatch.ts）：放不下的这会儿叫不动，上限是用户定的，不能超。
    * 话是从分支发过去的，来源写着“别的 Agent 说的”，不会被当成用户打的字。
+   */
+  async reach(branch: HostAgent, projectId: string, kids: ReadonlyArray<{ id: string; text: string }>, signal: AbortSignal): Promise<Reached[]> {
+    const { service } = this
+    // 它们停着的时候不占名额，DSH 的上限可能已经放回去了：先照有帮手在外面对一遍，不然叫回来的没有空位
+    this.calling.set(projectId, (this.calling.get(projectId) ?? 0) + 1)
+    try {
+      await service.hostLimit.follow()
+      return await Promise.all(kids.map(async ({ id, text }): Promise<Reached> => {
+        if (!service.dispatch.takeBack(branch, id)) return { how: 'full' }
+        try {
+          await service.ctx.subagents.sendMessage(branch, id, [{ type: 'text', text }], { signal: AbortSignal.any([signal, AbortSignal.timeout(BACK_MS)]) })
+          return { how: 'back' }
+        } catch (error) {
+          const code = String((error as { code?: unknown } | undefined)?.code)
+          return { how: LOST.includes(code) ? 'lost' : code === 'ACTIVATION_LIMIT_REACHED' ? 'full' : 'later', error }
+        } finally { service.dispatch.cameBack(branch, id) }
+      }))
+    } finally { const left = this.calling.get(projectId)! - 1; if (left) this.calling.set(projectId, left); else this.calling.delete(projectId) }
+  }
+
+  /**
+   * 他点过了：把停着的那几个叫回来，返回要告诉分支的。他点了也不能超过项目的上限。
    * 这会儿叫不动的还留着，卡片再摆一次；再也叫不回来的划掉，它那部分归分支。
    */
   async callBack(branch: HostAgent, threadId: string, { go, kids: asked }: Picked, signal: AbortSignal): Promise<unknown[]> {
@@ -132,25 +159,13 @@ export class KidBlocked {
     // 同一步里他还说了停的，已经不等了：只叫还停着的
     const kids = waitingIn(now).filter(kid => kid.wait.card === card)
     if (!kids.length) return []
-    let went: Array<'back' | 'full' | 'missed' | 'later' | 'never'>
-    // 它们停着的时候不占名额，DSH 的上限可能已经放回去了：先照有帮手在外面对一遍，不然叫回来的没有空位
-    this.calling.add(projectId)
-    try {
-      await service.hostLimit.follow()
-      // 不办了的，回来以后不许再为它等一次
-      if (!go) await service.kidResults.write(threadId, list => list.map(kid => kid.wait?.card === card ? { ...kid, waits: WAITS_MAX } : kid))
-      went = await Promise.all(kids.map(async (kid) => {
-        if (!service.dispatch.takeBack(branch, kid.id)) return 'full'
-        try {
-          await service.ctx.subagents.sendMessage(branch, kid.id, [{ type: 'text', text: backText(kid, go) }], { signal: AbortSignal.any([signal, AbortSignal.timeout(BACK_MS)]) })
-          return 'back'
-        } catch (error) {
-          const code = String((error as { code?: unknown } | undefined)?.code), lost = LOST.includes(code), never = lost && kid.wait.missed === true
-          if (!signal.aborted) log.warn('帮手', `${name} 的一个帮手${never ? '连着两次叫不回来，它那部分交给分支' : '这会儿叫不回来，卡片再摆一次'}`, error, { 会话: kid.id })
-          return never ? 'never' : lost ? 'missed' : code === 'ACTIVATION_LIMIT_REACHED' ? 'full' : 'later'
-        } finally { service.dispatch.cameBack(branch, kid.id) }
-      }))
-    } finally { this.calling.delete(projectId) }
+    // 不办了的，回来以后不许再为它等一次
+    if (!go) await service.kidResults.write(threadId, list => list.map(kid => kid.wait?.card === card ? { ...kid, waits: WAITS_MAX } : kid))
+    const went = (await this.reach(branch, projectId, kids.map(kid => ({ id: kid.id, text: backText(kid, go) })), signal)).map(({ how, error }, i) => {
+      const never = how === 'lost' && kids[i].wait.missed === true
+      if (error && !signal.aborted) log.warn('帮手', `${name} 的一个帮手${never ? '连着两次叫不回来，它那部分交给分支' : '这会儿叫不回来，卡片再摆一次'}`, error, { 会话: kids[i].id })
+      return never ? 'never' as const : how === 'lost' ? 'missed' as const : how
+    })
     // 用户正好按了停：没叫回来的跟着这一轮一起收（service.turnOver），点的那一下由 hooks.ts 拿掉
     if (signal.aborted) return []
     const those = (...how: string[]): Waiting[] => kids.filter((_, i) => how.includes(went[i])), back = those('back'), later = those('full', 'missed', 'later'), never = those('never'), names = (list: readonly Waiting[]): string => list.map(kid => kid.name).join('、')
@@ -175,7 +190,7 @@ export class KidBlocked {
   /** 他打字叫停了：停着的都不再等。返回它们的名字。 */
   async drop(t: ThreadRecord): Promise<string[]> {
     const names = waitingIn(t).map(kid => kid.name)
-    if (names.length) await this.service.kidResults.write(t.id, list => list.map(notWaiting))
+    if (names.length) await this.service.kidResults.write(t.id, list => list.map(kid => kid.wait ? letGo(kid) : kid))
     return names
   }
 

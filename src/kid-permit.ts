@@ -5,12 +5,16 @@
  *  - 客气地问的（能不能派、是否可以派）、要的比放得下的多的：插件自己在这个分支里弹一张卡片，这一轮就停在那里，他点了头才派；
  *  - 点出来的字平时不算他的命令，只有这里弹的卡片是例外，而且只管这一件事：认的是登记里记着的那一张（kidCards），分支自己写的卡片写得一模一样也不认。
  *  - 照输入框里的灰字原样发出去的（suggest.ts）不算他让派，也不为它弹卡片：请分支告诉他，要派得自己打一句。说停、说不派的照算。
+ *  - 他在「项目设置」里打开了“分支自己定”的（kidsFree，没开过就是关着）：他没提的时候，分支也能派，见 Word 的 free；客气地问的不再弹卡片。
  *
  * 以分支读到的最后一句为准，一句话只管一件活：之后他又说了别的、交付了、停过了，就到此为止。他叫停、说不要派了，当场算，不用等分支读到。
  */
+import { speaks } from './asks.js'
 import { CAP_CHOICES, capOf, reallyMost } from './capacity.js'
-import { clausesOf, KIDS_UNSAID, kidsAsked, kidsCalledOff, kidsReply, madeOf, type Clause, type KidsAsk, type Whose } from './consent.js'
+import { clausesOf, KIDS_UNSAID, kidsAsked, kidsCalledOff, kidsRefused, kidsReply, madeOf, type Clause, type KidsAsk, type Whose } from './consent.js'
 import { typedByOwner } from './drafts.js'
+import { waitingIn } from './kid-blocked.js'
+import { kidsFreeText, pilesOf } from './kids-guide.js'
 import { log } from './log.js'
 import { quotedIn } from './orchestrate.js'
 import { answerKind, pluginNote } from './quick.js'
@@ -21,9 +25,14 @@ import type { AskItem, HostAgent, HostSession, KidCard, ThreadProject, ThreadRec
 
 /** 不让派时说给分支听的。不念用户的话，也不教它怎么要到许可：派不派由用户定，不由它问。 */
 const NO_KIDS = '没派：现在不能派帮手。这些活你自己做；有要用户定的事，照平常的办法问，不要问他派不派帮手，也不要换个说法再试'
-const ENOUGH = (count: number): string => `没派：这件活最多派 ${count} 个帮手，已经派够了。剩下的你自己做，不要再试`
+/** 已经派够了还来。working：派出去的还在做。 */
+const ENOUGH = (count: number, working: boolean): string => `没派：这件活最多派 ${count} 个帮手，已经派够了，不要再试。${working
+  ? '那几个正在做，不能再给它们加活。没交出去的归你自己做完；和它们改同一批文件的，先不动，等它们的结果都回来了再做。'
+  : '剩下的你自己做完。'}`
+/** 他刚让派、不用问他的，接在他那句后面：派之前就知道最多几个，才会先分堆。only：他自己说了几个。 */
+const PLAN = (count: number, only: boolean): string => `（插件提示，不是用户说的）这件活最多派 ${count} 个帮手${only ? '，是他说的数' : ''}。${pilesOf(count, !only)}他说了怎么分的，在这个数里照他说的分。`
 /** 他答了卡片以后，接在他那条后面告诉分支的。 */
-const GO = (count: number): string => `（插件提示，不是用户说的）这件活可以派帮手，最多 ${count} 个。`
+const GO = (count: number, only: boolean): string => `（插件提示，不是用户说的）这件活可以派帮手，最多 ${count} 个。${pilesOf(count, !only)}`
 const SELF = '（插件提示，不是用户说的）这件活不派帮手，你自己做。'
 /** 卡片还摆着，它却要先干别的（他在看到卡片之前又说了一句、手上还有帮手在做）。 */
 const MEANWHILE = '（插件提示，不是用户说的）派帮手的事插件正在问用户，等他答了再说，你不用问。先办手上别的事；他答了会告诉你能派几个。'
@@ -41,11 +50,17 @@ export const unsaidOf = (project: Pick<ThreadProject, 'maxAgents' | 'kidsUnsaid'
 
 type Event = { type: string; time?: number; data?: any }
 type Message = { id?: string; content?: Array<{ type?: string; text?: string }>; source?: { kind?: string; rpcId?: string } }
-/** 他说过的、管着派不派的那一句。most：最多几个，他说了的照他说的，没说的照项目里定的。from：在对话记录里的位置，派了几个从这里数起；at、time：从哪一刻起算数（他点头的那种，是点头的时候）。 */
-interface Word { id: string; ask: KidsAsk; most: number; from: number; at: number; time?: number; said: Said; relayed: boolean; card?: KidCard }
+/**
+ * 他说过的、管着派不派的那一句。most：最多几个，他说了的照他说的，没说的照项目里定的。from：在对话记录里的位置，派了几个从这里数起；at、time：从哪一刻起算数（他点头的那种，是点头的时候）。
+ * nod：客气地问的，要他在卡片上点头才算；打开了“分支自己定”的不用。
+ * free：他没让派，是“分支自己定”放行的。一样从他最近说的那句数起：他说一句，最多派 most 个，派完就没有了；一句都没说过的（他点了“开始”的、审查的），从派活的那条任务书数起。
+ */
+interface Word { id: string; ask: KidsAsk; most: number; from: number; at: number; time?: number; said?: Said; relayed: boolean; card?: KidCard; nod?: true; free?: true }
 /** 他答了卡片：点的、打字答的。count 是让派几个；没有的是“上限调高了”，要再看放不放得下。 */
 interface Answer { at: number; rpc: string; how: 'click' | 'typed'; count?: number }
 
+/** 是哪一次调用的结果；不是结果就是空的。 */
+const resultOf = (e: Event): string => e.type === 'tool/result' ? String(e.data?.message?.toolCallId ?? '') : ''
 const textOf = (m: Message): string => (m.content ?? []).map(c => c.text ?? '').join('\n')
 /** 他在输入框里、提问卡片上发的（drafts.ts）。 */
 const typedHere = (m: Message): boolean => typedByOwner(m.source)
@@ -75,24 +90,34 @@ export class KidPermit {
    */
   mayDispatch(agent: HostAgent, callId: string): { ok: true } | { ok: false; reason: string } {
     const t = this.service.threadOfSession(agent.id), word = t ? this.word(agent, t) : '不是分支'
-    const count = typeof word === 'string' ? 0 : word.card ? word.card.count ?? 0 : word.ask.wish ? 0 : word.most
+    const count = typeof word === 'string' ? 0 : word.card ? word.card.count ?? 0 : word.nod ? 0 : word.most
     if (typeof word === 'string' || !count) {
       log.info('派帮手', `${t?.name ?? agent.id}：没放行，${typeof word === 'string' ? word : word.card?.count === 0 ? '他选了不派' : '还没等到他点头'}`)
       return { ok: false, reason: NO_KIDS }
     }
-    const events = this.service.agentEvents(agent), resultOf = (e: Event): string => e.type === 'tool/result' ? String(e.data?.message?.toolCallId ?? '') : ''
-    const held = new Map([...this.sending.get(agent.id) ?? []].filter(([id, since]) => id !== callId && since > word.from && !events.slice(since).some(e => resultOf(e) === id))), open = new Set<string>()
-    let sent = held.size
-    for (const e of events.slice(word.from)) {
-      if (e.type === 'tool/call' && e.data?.name === KID_TOOL) open.add(String(e.data.callId))
-      else if (open.delete(resultOf(e)) && !e.data.message.isError) sent++
-    }
-    const ok = sent < count
+    const events = this.service.agentEvents(agent), held = new Map([...this.sending.get(agent.id) ?? []].filter(([id, since]) => id !== callId && since > word.from && !events.slice(since).some(e => resultOf(e) === id)))
+    // 自己定的：上一句派出去、还没回来的也占着数，他中途问一句“做到哪了”，不能就又多出一批
+    const live = this.service.kids.out(t!), out = live.length + waitingIn(t!).length, own = held.size + this.sent(agent, word), before = live.filter(kid => (this.service.agentEvents(kid)[0]?.time ?? Infinity) < (word.time ?? 0)).length
+    const sent = word.free ? Math.max(own + before, out) : own, ok = sent < count
     if (ok) held.set(callId, events.length)
     this.sending.set(agent.id, held)
     if (ok) return { ok }
     log.info('派帮手', `${t!.name}：没放行，已经派了 ${sent} 个，最多 ${count} 个`)
-    return { ok, reason: ENOUGH(count) }
+    return { ok, reason: ENOUGH(count, out > 0 || held.size > 0) }
+  }
+  /** 打开了“分支自己定”的，分支的系统提示旁边挂着的那一段；关着的是空的。 */
+  section(agentId: string | undefined): string {
+    const t = agentId ? this.service.threadOfSession(agentId) : undefined, project = t && this.service.projects.get(t.projectId)
+    return project?.kidsFree ? kidsFreeText(unsaidOf(project)) : ''
+  }
+  /** 照对话记录，从这句话起派成了几个。 */
+  private sent(agent: HostAgent, { from }: Word): number {
+    const open = new Set<string>(); let n = 0
+    for (const e of this.service.agentEvents(agent).slice(from)) {
+      if (e.type === 'tool/call' && e.data?.name === KID_TOOL) open.add(String(e.data.callId))
+      else if (open.delete(resultOf(e)) && !e.data.message.isError) n++
+    }
+    return n
   }
   /** 放行了却没派成的那一次：占的数还回来。 */
   failed(agent: HostAgent, callId: string): void { this.sending.get(agent.id)?.delete(callId) }
@@ -141,19 +166,35 @@ export class KidPermit {
     }
     for (const at of first.values()) put(at) // 找不到他原来那句的（中控的对话没打开）
 
-    const ask = last?.ask()
-    if (!last?.said || !ask) return '他最后说的那句没有让派'
+    const ask = last?.said && last.ask(), free = !ask && project?.kidsFree === true
+    if (!ask && !free) return '他最后说的那句没有让派'
+    // 他一句都没说过的（他点了“开始”的、审查的），从派活的那条任务书数起；中控转来的话对不上是他哪一句的，拿不准，不派
+    const task = last ? -1 : events.findIndex(e => e.type === 'user/message' && e.data?.source?.kind === 'agent-message' && speaks(e.data))
+    if (last ? !last.said : task < 0) return '他没让派，也找不到这件活是从哪里开的头'
     // 没说几个的，每次都照项目现在定的算：派到一半他改了，当场就按新的，已经派出去的不动。摆过卡片的照卡片上写的那个数：他点的是那一个
-    const { from, at, id, said, relayed } = last, time = events[at]?.time, now = ask.count ?? unsaidOf(project ?? {}), card = [...cards].reverse().find(c => c.word === id && (c.want === now || (!ask.named && c.unsaid)) && (ask.wish || c.over))
-    const word: Word = { id, ask, most: card?.want ?? now, from, at, said, relayed, ...time === undefined ? {} : { time }, ...card ? { card } : {} }
+    const { from, at, id, said, relayed } = last ?? { from: task, at: task, id: '', said: undefined, relayed: false }, time = events[at]?.time, now = ask?.count ?? unsaidOf(project ?? {}), card = ask && [...cards].reverse().find(c => c.word === id && (c.want === now || (!ask.named && c.unsaid)) && (ask.wish || c.over))
+    const word: Word = { id, ask: ask ?? { named: false }, most: card?.want ?? now, from, at, relayed, ...said ? { said } : {}, ...time === undefined ? {} : { time }, ...card ? { card } : {}, ...ask?.wish && !project?.kidsFree ? { nod: true } : {}, ...free ? { free } : {} }
     if (t.kidsEndedAt !== undefined && !(time !== undefined && time > t.kidsEndedAt)) return '那件活已经交付了，或者停过了'
     // 他叫停、说不要派了：点出来的、还没读到的、在中控说的都算。在中控说的那句要派，从他说的时候往后看，不等分支读到
-    const since = relayed && !card?.count ? said.time : time, coordinator = project && service.ctx.agents.get(project.coordinatorSessionId)
+    const since = relayed && !card?.count ? said?.time : time, coordinator = project && service.ctx.agents.get(project.coordinatorSessionId)
     const later = [
       ...own.filter(m => !m.gone && m !== said && !answers.has(m.rpc) && place(m.rpc) > at).map(m => m.clauses), ...this.unread(agent, t.noted),
       ...told.filter(m => !m.gone && m !== said && since !== undefined && (m.time ?? 0) > since).map(m => m.clauses), ...this.unread(coordinator, project?.noted),
+      ...free && said ? [said.clauses] : [],
     ]
-    return later.some(clauses => kidsCalledOff(clauses, whose)) ? '他后来叫停了，或者说了不要派' : word
+    if (later.some(clauses => kidsCalledOff(clauses, whose))) return '他后来叫停了，或者说了不要派'
+    if (!free) return word
+    // 下面只管分支自己定的。到点的提醒这类开的一轮，没有谁跟它说话、给它派活；被别的分支问话叫起来的一轮只许说话：都不派
+    if (service.asks.quietIn(agent) || !events.slice(Math.max(0, events.findLastIndex(e => e.type === 'turn/start'))).some(e => e.type === 'user/message' && speaks(e.data))) return '他没让派，这一轮也不是谁跟它说话才开的'
+    // 他说过不派的，这件活一直不派，后面又说了别的也一样，直到他又让派。一件活从上一次交付、停下以后算起，头一件从它的第一句话算起；中控转来的，从他说的那一刻算起
+    const mine = new Set((t.orders ?? []).map(o => o.messageId)), toHere = (m: Said): boolean => [m.id, ...m.edit ? voidedIn([m.edit]) : []].some(x => mine.has(x)), when = (m: Said): number => m.time ?? 0
+    const start = Math.min(said ? when(said) : Infinity, t.kidsEndedAt !== undefined ? t.kidsEndedAt + 1 : Math.min(time ?? 0, ...own.map(when), ...told.filter(toHere).map(when)))
+    const spoken = [
+      ...own.filter(m => !m.gone && !answers.has(m.rpc)).map(m => ({ time: when(m), no: () => kidsRefused(m.clauses, whose), yes: () => !t.clicked?.includes(m.rpc) && Boolean(asked(m, whose)) })),
+      ...told.filter(m => !m.gone).map(m => ({ time: when(m), no: () => kidsRefused(m.clauses, whose), yes: () => toHere(m) && Boolean(asked(m, { ...whose, relayed: 'only' })) })),
+      ...cards.filter(c => c.count !== undefined).map(c => ({ time: events[place(c.answer)]?.time ?? 0, no: () => c.count === 0, yes: () => true })),
+    ].filter(x => x.time >= start).sort((x, y) => y.time - x.time)
+    return spoken.find(x => x.no() || x.yes())?.no() ? '他说过这件活不派' : word
   }
   /** 这么要求（或没要求）是从哪一句起的：只改错字的，算原来那句。 */
   private since(all: readonly Said[], m: Said, ask: KidsAsk | undefined, whose: Whose): ReturnType<typeof standing> {
@@ -233,20 +274,23 @@ export class KidPermit {
       // 他换了别的说法、已经不用问了的那张：收走
       if (showing && showing !== card) t = await service.updateThread(t.id, cur => ({ ...cur, status: cur.askedFrom ?? 'working', pendingQuestion: undefined }))
       if (typeof word === 'string') return this.unsaid(agent, t, project, messages) ? { ...nothing, notes: [pluginNote(SAY_IT, '派子 Agent 要他自己打一句')] } : nothing
+      // 他没让派，分支自己定：平常不用说（该知道的挂在上下文里，见 section）。他照灰字发了要派的，说一次最多几个：那句里写的数不算
+      if (word.free) return this.unsaid(agent, t, project, messages) ? this.plan(Math.min(word.most, service.dispatch.room(project) || word.most), false) : nothing
       // 还有帮手没做完的，不能把这一轮停掉：停了，它们的结果就没人收了。卡片照样摆出来，它接着等帮手；他答了，再开一轮就看到
       const busy = service.kids.out(t).length > 0
       // 问的还是这句（他只改了错字）：卡片接着摆着
       if (card && showing === card) return { notes: [], stop: !busy }
-      if (card?.count !== undefined) return { ...nothing, notes: answers.some(a => a.at === card.at) ? [pluginNote(card.count ? GO(card.count) : SELF, card.count ? `可以派 ${card.count} 个帮手` : '不派帮手')] : [] }
+      if (card?.count !== undefined) return { ...nothing, notes: answers.some(a => a.at === card.at) ? [pluginNote(card.count ? GO(card.count, word.ask.named) : SELF, card.count ? `可以派 ${card.count} 个帮手` : '不派帮手')] : [] }
 
       // 还没问过的，和答了“上限调高了”的（answer 有、count 没有）：现在放得下几个
-      const room = service.dispatch.room(project), want = word.ask.named ? word.most : Math.min(word.most, room || word.most), over = want > room, again = Boolean(card?.answer), fresh = word.relayed ? word.from >= service.agentEvents(agent).length : messages.some(m => m.source?.rpcId === word.said.rpc)
+      const room = service.dispatch.room(project), want = word.ask.named ? word.most : Math.min(word.most, room || word.most), over = want > room, again = Boolean(card?.answer), fresh = word.relayed ? word.from >= service.agentEvents(agent).length : messages.some(m => m.source?.rpcId === word.said?.rpc)
       if (again && !over) {
         t = await service.updateThread(t.id, cur => ({ ...cur, kidCards: cur.kidCards?.map(c => c.at === card!.at ? { ...c, count: want } : c) }))
-        return { ...nothing, notes: [pluginNote(GO(want), `可以派 ${want} 个帮手`)] }
+        return { ...nothing, notes: [pluginNote(GO(want, word.ask.named), `可以派 ${want} 个帮手`)] }
       }
-      // 明白说了又放得下的，不用问；更早的一句明白话，当时放得下，不为后来的情况补弹一张（守门时会说）
-      if (!word.ask.wish && !(over && (again || fresh))) return nothing
+      // 不用他点头、又放得下的，不用问，只在刚读到这句的这一步告诉分支最多几个、怎么分（已经派过的是他改了那句的错字，不再说）；
+      // 更早的一句明白话，当时放得下，不为后来的情况补弹一张（守门时会说）
+      if (!word.nod && !(over && (again || fresh))) return fresh && !this.sent(agent, word) ? this.plan(want, word.ask.named) : nothing
       const { item, picks } = this.card(project, word, want, room, over, again)
       await service.ask(t.sessionId!, agent.id, [item], true)
       const at = service.threads.get(t.id)?.pendingQuestion?.at
@@ -258,6 +302,9 @@ export class KidPermit {
       return { notes: [pluginNote(MEANWHILE, '在问用户派不派帮手')], stop: false }
     } catch (error) { log.error('派帮手', '没能问用户派不派，当他没让派', error, { 会话: agent.id }); return nothing }
   }
+
+  /** 告诉分支最多派几个、怎么分堆，这一轮照走。 */
+  private plan(count: number, only: boolean): { notes: unknown[]; stop: boolean } { return { notes: [pluginNote(PLAN(count, only), `最多派 ${count} 个帮手`)], stop: false } }
 
   /** 这一步领到的话里有没有要派的，只因为是照灰字原样发的才不算。 */
   private unsaid(agent: HostAgent, t: ThreadRecord, project: ThreadProject, messages: readonly Message[]): boolean {
@@ -271,7 +318,7 @@ export class KidPermit {
 
   /** 卡片上写什么、每个选项点了是什么意思。末尾带着他那句话的前几个字：排着几条消息时，看得出问的是哪一条。 */
   private card(project: ThreadProject, word: Word, want: number, room: number, over: boolean, again: boolean): { item: AskItem; picks: KidCard['picks'] } {
-    const line = word.said.clauses.map(c => c.raw).join('').replace(/\s+/g, ' ').trim(), about = `\n说的是你${word.relayed ? '在中控的' : ''}这条：“${/^.{36}/.test(line) ? line.slice(0, 36).replace(/[\w.-]+$/, '').trimEnd() + '…' : line}”`, none = { label: '不派，它自己做', count: 0 }
+    const line = (word.said?.clauses ?? []).map(c => c.raw).join('').replace(/\s+/g, ' ').trim(), about = `\n说的是你${word.relayed ? '在中控的' : ''}这条：“${/^.{36}/.test(line) ? line.slice(0, 36).replace(/[\w.-]+$/, '').trimEnd() + '…' : line}”`, none = { label: '不派，它自己做', count: 0 }
     if (!over) return this.choices(`要这个分支派 ${want} 个子 Agent 一起做吗？${about}`, [{ label: `派 ${want} 个`, count: want }, none])
     const limits = this.service.hostLimit.limits(project), most = reallyMost(limits), alone = want + 1 > most
     const now = `${again ? '还是放不下。' : ''}要派 ${want} 个子 Agent，${room ? `现在只放得下 ${room} 个` : '现在一个也放不下'}：${most < capOf(project) ? `DSH 现在最多只让 ${most} 个 Agent 一起干活` : `这个项目同时最多 ${most} 个 Agent 在干活`}，分支自己也算一个。怎么办？${about}`
@@ -306,6 +353,6 @@ export class KidPermit {
   willAsk(agent: HostAgent, m: Message): boolean {
     const t = this.service.threadOfSession(agent.id), project = t && this.service.projects.get(t.projectId)
     const ask = project && typedHere(m) && !guessedNow(this.service.agentEvents(agent), m, t!) ? kidsAsked(saidBy(m, t!.noted), { names: [t!.name, t!.title || ''], others: this.service.otherNames(t!) }) : undefined
-    return Boolean(ask && (ask.wish || (ask.count ?? 0) > this.service.dispatch.room(project!)))
+    return Boolean(ask && ((ask.wish && !project!.kidsFree) || (ask.count ?? 0) > this.service.dispatch.room(project!)))
   }
 }

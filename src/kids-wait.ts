@@ -4,6 +4,7 @@
  * DSH 自己不管这件事：分支一轮结束，它的 Agent 当场被收走，帮手还在接着干，结果却没有人收了。
  * 帮手有哪几个只问 kids.ts，这里只管等，和跟分支怎么说。停在那里等用户办事的（kid-blocked.ts）不占着这一轮，可是没往下做完之前一样不能交付。
  */
+import { mayReturn } from './kid-back.js'
 import { waitingIn, waitingText } from './kid-blocked.js'
 import { LEFT_FROM, leftLine, leftOf, recordOf, STATUS_KIDS } from './kid-status.js'
 import type { Kids } from './kids.js'
@@ -94,9 +95,10 @@ export class KidsWait {
     if (late) return `${NOTE}上面的结果是用户叫停以后才到的：知道就行，不要接着做，等他说继续。`
     if (waits) return `${NOTE}你派的帮手${waits}${back ? '别的做完了，结果先留着。' : ''}它往下做完之前先不要交付。没交给它们的活、用户刚说的事照常办；没有，就直接结束这一轮。`
     if (!back) return ''
+    const able = t.kidsOut?.some(mayReturn) ? '还能叫回来的，照上面说的看要不要叫；别的' : ''
     return `${NOTE}你派的帮手都停下了，没有还在做的。${t.kind === 'research'
-      ? '把它们的结果合成你的结论：有疑问的、缺的、互相矛盾的才再查，它们查过的不要重查。没做完、出错、被停下的，你接着查完。'
-      : '交付之前你自己核对一遍：改了文件的，看过改动（git status、git diff），该跑的验证一起跑一次；只是查资料的，直接用它们的结果，不要重查。没做完、出错、被停下的，你接着做完。'}`
+      ? '把它们的结果合成你的结论：有疑问的、缺的、互相矛盾的才再查，它们查过的不要重查。' + able + '没做完、出错、被停下的，你接着查完。'
+      : '交付之前你自己核对一遍：改了文件的，看过改动（git status、git diff），该跑的验证一起跑一次；只是查资料的，直接用它们的结果，不要重查。' + able + '没做完、出错、被停下的，你接着做完。'}`
   }
 
   /** 这几个归谁做已经跟分支说过了（kid-blocked.ts 叫回来的），下一步不再说。 */
