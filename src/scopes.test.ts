@@ -229,6 +229,21 @@ describe('有结论不等于写进项目了：还要动手改的、手上有一�
     expect(await x.queue()).toEqual([]); expect(x.waits('修慢')).toEqual(['查慢（等你写回）']); expect(x.s.coordinatorBoard('coord')).toContain('等 「查慢」（等你写回） 先完成')
     await x.s.updateThread(x.ahead().id, { status: 'written-back' }); expect(x.waits('修慢')).toBeUndefined(); expect(await x.queue()).toEqual(['branch-2'])
   })
+
+  it('手上有一版没写回，新的一版没出成、或者中途出了错，这时交了结论：那一版留着，还能写回，后面的接着等；写回过的回到已写回，还能撤销。他点了重做、看下来不用改的，那一版不要了，照旧算做完', async () => {
+    for (const status of ['working', 'failed'] as const) {
+      const x = await pair(); await x.h.threads.put(x.ahead().id, { ...x.ahead(), status, package: PACKED }); await x.s.submitReport(x.ahead(), '别处没问题')
+      expect(x.ahead()).toMatchObject({ status: 'packaged', report: '别处没问题', package: { name: 'p1' } }); expect(await x.queue()).toEqual([]); expect(x.waits('修慢')).toEqual(['查慢（等你写回）'])
+      await x.s.updateThread(x.ahead().id, { status: 'written-back' }); expect(await x.queue()).toEqual(['branch-2'])
+    }
+    for (const [was, now] of [[{ status: 'waiting-user', askedFrom: 'conflict' }, 'conflict'], [{ status: 'waiting-user', directPaused: true }, 'waiting-user']] as Array<[Partial<ThreadRecord>, string]>) {
+      const x = await pair(); await x.h.threads.put(x.ahead().id, { ...x.ahead(), ...was, package: PACKED }); await x.s.submitReport(x.ahead(), '别处没问题'); expect(x.ahead()).toMatchObject({ status: now, package: { name: 'p1' } }); expect(await x.queue()).toEqual([])
+    }
+    const landed = await pair(); await landed.h.threads.put(landed.ahead().id, { ...landed.ahead(), status: 'working', package: { ...PACKED, landed: 'l' } }); await landed.s.submitReport(landed.ahead(), '别处没问题')
+    expect(landed.ahead()).toMatchObject({ status: 'written-back', package: { name: 'p1' } }); expect(await landed.queue()).toEqual(['branch-2'])
+    const redo = await pair(); await redo.h.threads.put(redo.ahead().id, { ...redo.ahead(), status: 'working', redo: true, package: PACKED }); await redo.s.submitReport(redo.ahead(), '项目里已经有了，不用改')
+    expect(redo.ahead().status).toBe('reported'); expect(redo.ahead().package).toBeUndefined(); expect(await redo.queue()).toEqual(['branch-2'])
+  })
 })
 
 describe('先提议、后开的也一样', () => {

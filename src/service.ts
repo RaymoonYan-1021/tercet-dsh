@@ -2410,14 +2410,14 @@ export class ThreadsService {
   }
   private blindToCommands = false
 
-  /** 交结论（只调查的分支，或做下来不用改文件的）。存的就是全文：太长的在 thread_report 那里就退回去了（REPORT_MAX）。审查的分支按条交了结果的，要改的那几处先由插件直接交给原来的分支。 */
+  /** 交结论（只调查的分支，或做下来不用改文件的）。存的就是全文：太长的在 thread_report 那里就退回去了（REPORT_MAX）。手上有一版的留着：新的一版没出成、中途出过错的，回到那一版真正的状态，等他确认删文件的照旧等着；只有他点了重做、看下来不用改的才不要了。审查的分支按条交了结果的，要改的那几处先由插件直接交给原来的分支。 */
   async submitReport(t: ThreadRecord, report: string, review?: ReviewResult): Promise<ReviewResult | undefined> {
     // 一步里连着交两次的：一次交完再交下一次，后一次才看得到前一次已经把问题交出去了
     const before = this.reporting.get(t.id)
     const mine = (before ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const now = this.threads.get(t.id) ?? t
       const result = review && now.reviewOf ? await this.handFixes(now, review) : undefined
-      await this.updateThread(t.id, cur => ({ ...cur, ...cur.package && HOLDS_PACKAGE.includes(cur.status) ? {} : { status: 'reported' as const, package: undefined, redo: undefined }, report, ...cur.reviewOf ? { reviewResult: result } : {}, failure: undefined, pendingQuestion: undefined }))
+      await this.updateThread(t.id, cur => ({ ...cur, ...cur.package && !cur.redo ? cur.directPaused ? {} : { status: heldFrom(cur) ?? heldStatus(cur) } : { status: 'reported' as const, package: undefined, redo: undefined }, report, ...cur.reviewOf ? { reviewResult: result } : {}, failure: undefined, pendingQuestion: undefined }))
       return result
     })
     this.reporting.set(t.id, mine)
