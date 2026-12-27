@@ -284,12 +284,16 @@ export class Papers {
    * 从来没存成过的老卡片（0.2.38 以前的，正文只在对话记录里），第一次打开照对话里那一份存；写不进盘的，这次照样能看。
    */
   private async settle(t: ThreadRecord, record: ShownRecord, key: string, path: string): Promise<Current> {
+    const { text, at } = await this.spare(t, record, key)
+    try { await this.lie({ t, record, key, path }, text, at); await this.filed([record.id]) } catch (error) { log.warn('改文档', '文档的文件没能补上，这次先照记着的给他看', error, { 标题: record.title }) }
+    return { text, raw: text, base: hashOf(text), at, path }
+  }
+  /** 上面说的那一份从哪来：只看，不往盘上补。 */
+  private async spare(t: ThreadRecord, record: ShownRecord, key: string): Promise<{ text: string; at: string }> {
     if (this.stuck(key)) throw new UserFacingError(BLUR)
     const now = this.get(key)?.now, kept = now && await this.sheet(this.get(key)!, now.n).catch((error) => { if ((error as { code?: string }).code === 'ENOENT') return undefined; throw new UserFacingError(BLUR) })
     if (kept === undefined && (now || storedIn(this.dir(key)) || this.service.shown.filed(t, record) || await this.service.shown.made(t, record))) throw Object.assign(new UserFacingError(MISSING), { remake: await this.service.shown.text(t.sessionId ?? '', record.id).then(() => record.at, () => '') })
-    const text = lines(kept ?? (await this.service.shown.text(t.sessionId!, record.id)).markdown), at = (kept !== undefined && now?.at) || record.at
-    try { await this.lie({ t, record, key, path }, text, at); await this.filed([record.id]) } catch (error) { log.warn('改文档', '文档的文件没能补上，这次先照记着的给他看', error, { 标题: record.title }) }
-    return { text, raw: text, base: hashOf(text), at, path }
+    return { text: lines(kept ?? (await this.service.shown.text(t.sessionId!, record.id)).markdown), at: (kept !== undefined && now?.at) || record.at }
   }
   /** 这几份存成了文档：记到文档的文件夹外面去（shown.ts 的 file）。记不下的只写日志，下次开机再记（recover）。 */
   private async filed(ids: readonly string[]): Promise<void> { if (ids.length) await this.service.shown.file(new Set(ids)).catch(error => log.warn('改文档', '存成过文档这件事没能记到卡片上，下次再记', error)) }
@@ -555,6 +559,16 @@ export class Papers {
   }
   /** 现在的全文，插件自己拿来比的：不算分支读过。 */
   words(t: ThreadRecord, record: ShownRecord): Promise<string> { const found = this.foundOf(t, record); return this.turn(found.key, async () => (await this.look(found)).text) }
+  /**
+   * 排在后面的分支来看（tools-earlier.ts）：现在的全文，和要照实说一句的（note，没有就是空的）。和上面两样都不一样，盘上、账上什么都不动：不记成谁读过，在别处改过的不替它留一版，文件不在的也不照留着的那份补上。
+   */
+  glance(t: ThreadRecord, record: ShownRecord): Promise<{ text: string; note: string }> {
+    const found = this.foundOf(t, record), { key, path } = found
+    return this.turn(key, async () => {
+      if (!inPlace(path)) return { text: (await this.spare(t, record, key)).text, note: '这份文档的文件已经不在了，给的是还留着的最后一份全文。' }
+      return { text: (await this.read(found)).text, note: this.stuck(key) ? '这份文档的版本记录这会儿读不出来，给的是盘上现在的全文。' : '' }
+    })
+  }
   /** 分支改一处：fix 照现在的全文给出改好的，或者为什么不改。它没读过最新的就退回；改之前的样子留成一版。写不进盘的抛出去。 */
   edit(t: ThreadRecord, record: ShownRecord, fix: (text: string) => { next: string } | { why: string }): Promise<{ why?: string }> {
     const found = this.foundOf(t, record)

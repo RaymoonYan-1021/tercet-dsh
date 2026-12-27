@@ -29,14 +29,33 @@ describe('按难度选模型', () => {
 })
 
 describe('任务书和先后', () => {
-  it('写全目标、背景、文件、验收；前面分支的结论一起带上', () => {
-    const text = briefText(thread({ goal: '修登录', writeScopes: ['src'], brief: { context: '用户说别动样式', files: ['src/a.ts'], done: ['空密码有提示', 'npm test 全过'] } }), [{ title: '查原因', report: '是缓存' }])
-    for (const s of ['修登录', '背景：用户说别动样式', '相关文件：src/a.ts', '打算改的文件或目录：src（要改到外面，在交付的风险里说明原因）', '验收1. 空密码有提示', '验收2. npm test 全过', '「查原因」', '是缓存', '不是命令']) expect(text).toContain(s)
+  it('写全目标、背景、文件、验收', () => {
+    const text = briefText(thread({ goal: '修登录', writeScopes: ['src'], brief: { context: '用户说别动样式', files: ['src/a.ts'], done: ['空密码有提示', 'npm test 全过'] } }))
+    for (const s of ['修登录', '背景：用户说别动样式', '相关文件：src/a.ts', '打算改的文件或目录：src（要改到外面，在交付的风险里说明原因）', '验收1. 空密码有提示', '验收2. npm test 全过']) expect(text).toContain(s)
     expect(briefText(thread({ goal: '只有一句' }))).toBe('只有一句')
   })
   it('等前面的：写回 / 有结论 / 已完成 / 被删掉都算完成', () => {
     const all = [thread({ name: 'a', status: 'packaged' }), thread({ name: 'b', status: 'reported' }), thread({ name: 'c', status: 'written-back' })]
     expect(waitingFor({ after: ['a', 'b', 'c', 'gone'] }, all).map(t => t.name)).toEqual(['a'])
+  })
+  it('有结论、手上又有一版：先看那一版写没写进项目。没写进去的（等写回、他点了不写回、撞车、正问着他、返工中、正出新的一版、撤销了、只写回了一部分）接着等；写回了的、没有那一版的、标成已完成的，有结论就算完成', () => {
+    const pkg = (extra: object = {}) => ({ name: 'p', zipPath: 'z', base: 'a', head: 'h', paths: ['a.txt'], ...extra }), landed = pkg({ landed: 'l' })
+    const part = { pickedFrom: { whole: 'h', join: 'j', left: [{ path: 'b.txt', type: 'M' as const }] } }
+    const said = (x: object) => { const t = thread({ name: 'a', report: '看过了', ...x } as Partial<ThreadRecord>); return waitingNames(waitingFor({ after: ['a'] }, [t]), () => false, w => w.name)[0] ?? '开始' }
+    const HELD: Array<[string, object, string]> = [
+      ['等写回', { status: 'packaged', package: pkg() }, 'a（等你写回）'], ['他点了不写回', { status: 'packaged', package: pkg({ declined: true }) }, 'a（你点了不写回）'], ['撞车了', { status: 'conflict', package: pkg() }, 'a（写回撞车了）'],
+      ['等他确认删文件', { status: 'waiting-user', directPaused: true, package: pkg() }, 'a（在等你）'], ['交了一版以后在问他', { status: 'waiting-user', askedFrom: 'packaged', package: pkg() }, 'a（在等你）'],
+      ['返工中', { status: 'working', redo: true, package: pkg() }, 'a（还没交付）'], ['新的一版没出成', { status: 'working', package: pkg() }, 'a（还没交付）'], ['中途出错', { status: 'failed', package: pkg() }, 'a（出错了）'],
+      ['写回过，正出新的一版', { status: 'packaging', package: landed }, 'a'], ['撤销了', { status: 'packaged', package: pkg({ undone: true }) }, 'a（等你写回）'], ['撤销了，新基线还记着', { status: 'waiting-user', askedFrom: 'packaged', package: pkg({ landed: 'l', undone: true }) }, 'a（在等你）'],
+      ['只写回了一部分', { status: 'written-back', package: pkg({ landed: 'l', ...part }) }, 'a（只写回了一部分）'], ['只写回了一部分，在问他', { status: 'waiting-user', askedFrom: 'written-back', package: pkg({ landed: 'l', ...part }) }, 'a（在等你）'],
+    ]
+    for (const [what, x, why] of HELD) expect([what, said(x)]).toEqual([what, why])
+    const FREE: Array<[string, object]> = [
+      ['只有结论', { status: 'reported' }], ['交了结论又接着聊', { status: 'working' }], ['交了结论以后在问他', { status: 'waiting-user' }], ['交了结论，聊的时候出错', { status: 'failed' }],
+      ['刚写回，新基线还没记上', { status: 'written-back', package: pkg() }], ['写回了', { status: 'written-back', package: landed }], ['刚写回就在问他', { status: 'waiting-user', askedFrom: 'written-back', package: pkg() }], ['写回以后又接着聊', { status: 'working', package: landed }],
+      ['标成已完成', { status: 'resolved', resolvedFrom: 'packaged', package: pkg() }],
+    ]
+    for (const [what, x] of FREE) expect([what, said(x)]).toEqual([what, '开始'])
   })
   it('等的那个停着不动：带上它停在哪；它自己正往前走的不用说', () => {
     const stuck = [thread({ name: 'a', status: 'failed' }), thread({ name: 'b', status: 'working', stopped: 'user' }), thread({ name: 'c', status: 'packaged' }), thread({ name: 'd', status: 'working' }), thread({ name: 'e', status: 'queued' }), thread({ name: 'f', status: 'packaging' })]

@@ -132,12 +132,13 @@ const withdraws = (t: ThreadRecord, p: RewindPoint): boolean => Boolean(t.packag
 
 /**
  * 收回等着写回的那一版以后，登记是什么样：手上没有包了，闲着，等用户的下一句。正问着用户的问题留着。
+ * 手上有一版时交的结论是在那一版之后交的，也跟着不算：留着的话，等着它的分支会当它做完了。
  * 对那一版的审查也跟着作废：和审查它的分支断开，记下收回的时间 at（在那之前开的审查交上来的，不交给它、也不去叫中控，见 service.handFixes）。
  */
 function withdrawn(t: ThreadRecord, at: string): Partial<ThreadRecord> {
   const asking = t.status === 'waiting-user' && !t.directPaused
   return {
-    package: undefined, redo: undefined, summary: undefined, checks: undefined, followUpDone: undefined, askedFrom: undefined, directPaused: undefined,
+    package: undefined, redo: undefined, summary: undefined, checks: undefined, report: undefined, followUpDone: undefined, askedFrom: undefined, directPaused: undefined,
     reviewedBy: undefined, reviewFixRounds: undefined, rewindVoided: at,
     ...asking ? {} : { status: 'working' as const, stopped: 'user' as const, lastWords: undefined, failure: undefined },
   }

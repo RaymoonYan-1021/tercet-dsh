@@ -87,9 +87,15 @@ export function frameSafe(text: string, max: number): string {
     const plain = ch.normalize('NFKC')
     out.push(OPENING.some(q => plain.includes(q)) ? '“' : CLOSING.some(q => plain.includes(q)) ? '”' : ch)
   }
-  // 认记号用的样子：规范化过，不算空格和附加符号。key[i] 是第 i 个字，at[i] 是它在 out 里排第几
+  const safe = unmarked(out)
+  return safe.length > max ? safe.slice(0, Math.max(0, max - 1)).join('').trimEnd() + '…' : safe.join('')
+}
+
+/** 插件的记号换成“它写的”。一个字一格地给进来、给出去。 */
+function unmarked(out: readonly string[]): string[] {
+  // 认记号用的样子：规范化过，不算空白和附加符号。key[i] 是第 i 个字，at[i] 是它在 out 里排第几
   const key: string[] = [], at: number[] = []
-  out.forEach((ch, i) => { if (ch !== ' ') for (const c of ch.normalize('NFKC')) if (!MARK.test(c)) { key.push(c); at.push(i) } })
+  out.forEach((ch, i) => { if (!SPACE.test(ch)) for (const c of ch.normalize('NFKC')) if (!MARK.test(c)) { key.push(c); at.push(i) } })
   const swaps = new Map<number, { to: number; put: string }>()
   for (const [mark, put] of MARKERS) {
     const want = [...mark]
@@ -97,8 +103,16 @@ export function frameSafe(text: string, max: number): string {
   }
   const safe: string[] = []
   for (let i = 0; i < out.length; i++) { const swap = swaps.get(i); if (swap) { safe.push(...swap.put); i = swap.to } else safe.push(out[i]) }
-  return safe.length > max ? safe.slice(0, Math.max(0, max - 1)).join('').trimEnd() + '…' : safe.join('')
+  return safe
 }
+
+/** 各种另起一行的写法。 */
+const NEW_LINE = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/
+/**
+ * 别人写的长文字（结论、交付说明）给另一个分支看之前过这一道：换行、缩进、空行都留着，只去掉看不见的字、换掉插件的记号，长短由叫它的那边管。
+ * 它不收成一行，也不换引号，所以不能放进「」里：每一行前面要自己加上记号（earlier.ts 用“> ”），别人才分得出哪几行是它写的。
+ */
+export const linesSafe = (text: string): string => text.split(NEW_LINE).map(line => unmarked([...line].filter(ch => ch === '\t' || !UNSEEN.test(ch))).join('').trimEnd()).join('\n')
 
 /** 一个分支的分支名和显示名；没有就是中控。 */
 type Named = Pick<ThreadRecord, 'name' | 'title'>

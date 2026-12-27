@@ -2,7 +2,7 @@
  * Thread-only tools, mounted inside the "分支" preset so only thread workers see them.
  */
 import { Delivery } from './delivery.js'
-import { readChecks, readReview } from './orchestrate.js'
+import { readChecks, readReview, REPORT_MAX, toChange } from './orchestrate.js'
 import { ASKS_PER_WORD } from './asks.js'
 import { TELL_PAIR_WAITING, TELL_PER_TURN, TELL_TEXT, TELL_TEXT_MAX, TO_COORDINATOR } from './tell.js'
 import type { AskItem, HostContext } from './types.js'
@@ -12,6 +12,7 @@ import { registerDocTools } from './tools-doc.js'
 import { registerDraftTool } from './tools-draft.js'
 import { registerShowTool } from './tools-show.js'
 import { registerFramesTool } from './tools-frames.js'
+import { registerEarlierTool } from './tools-earlier.js'
 
 
 /** 读出要问的问题，太长的截短。 */
@@ -91,6 +92,7 @@ export function registerWorkerTools(ctx: HostContext, threads: ThreadsService): 
   registerDocTools(ctx, threads)
   registerShowTool(ctx, threads)
   registerFramesTool(ctx, threads, requireThread)
+  registerEarlierTool(ctx, threads)
 
   mountTool(ctx, textTool({
     name: 'thread_ask',
@@ -184,11 +186,16 @@ export function registerWorkerTools(ctx: HostContext, threads: ThreadsService): 
     required: ['quote'],
     async execute(args, exec) {
       const t = requireThread(exec.agent?.id)
-      if (t.kind !== 'research') return '这个分支本来就能改代码，直接改。'
+      const asked = () => threads.verifyForThread(exec.agent!, t, str(args.quote), { purpose: 'change', used: t.usedQuotes })
+      if (t.kind !== 'research') {
+        // 做下来只交了结论、用户又让它动手的：那份结论不再算做完，排在它后面的接着等
+        if (t.report && !t.package && !t.reviewOf && asked().ok) await threads.updateThread(t.id, toChange)
+        return '这个分支本来就能改代码，直接改。'
+      }
       if (t.reviewOf) return '不行：你是来审查别的分支的，只看不改。把问题写进结论，由原来的分支改。'
-      const said = threads.verifyForThread(exec.agent!, t, str(args.quote), { purpose: 'change', used: t.usedQuotes })
+      const said = asked()
       if (!said.ok) return `还不能改：${said.reason}`
-      await threads.updateThread(t.id, { kind: undefined, report: undefined, checks: undefined, status: 'working' })
+      await threads.updateThread(t.id, cur => ({ ...toChange(cur), status: 'working' }))
       return '可以改了。改完验证好，用 thread_done 交付。'
     },
   }))
@@ -197,7 +204,7 @@ export function registerWorkerTools(ctx: HostContext, threads: ThreadsService): 
     name: 'thread_report',
     description: '中控派给你的活，只调查的、或做下来不用改文件的，用它交结论（不出写回包）。结论写在最前面，后面是依据；这份是给中控和等着它的分支看的，用户看不到。用户自己在这里问你、让你看看情况的，不用它，直接回答。你的任务是审查别的分支时，查出的问题按条写进 findings，再填 verdict。',
     properties: {
-      report: { type: 'string', description: '先一两句说结论，再写依据：看了哪些文件哪一处、跑了什么、看到什么；最后写不确定的地方。审查别的分支时只写一两句总的结论，问题写进 findings' },
+      report: { type: 'string', description: `先一两句说结论，再写依据：看了哪些文件哪一处、跑了什么、看到什么；最后写不确定的地方。最多 ${REPORT_MAX} 个字。审查别的分支时只写一两句总的结论，问题写进 findings` },
       checks: CHECKS,
       findings: {
         type: 'array', description: '只在审查别的分支时填：查出的问题，一处一条，按严重程度排；没有问题就给空数组。只报这次改动带进来、说得出什么情况下会出错的；拿不准的不报',
@@ -219,11 +226,14 @@ export function registerWorkerTools(ctx: HostContext, threads: ThreadsService): 
       const t = requireThread(exec.agent?.id)
       const kids = threads.kidsWait.refuse(exec.agent, t, '没交')
       if (kids) return kids
+      // 不替它切：切掉哪一段，后面的分支和中控都不知道，写在最后的“不确定的地方”最先没
+      const report = str(args.report)
+      if (report.length > REPORT_MAX) return `没交：结论太长了（${report.length} 个字，最多 ${REPORT_MAX} 个字）。贴进来的原文、长输出换成“哪个文件哪一处、看到了什么”；结论和不确定的地方留着，再交一次`
       const review = t.reviewOf ? readReview(args.verdict, args.findings) : undefined
       if (typeof review === 'string') return review
       const back = await threads.reviewDelivery(t, readChecks(args.checks))
       if (back) return back
-      const handed = (await threads.submitReport(t, str(args.report), review))?.handed
+      const handed = (await threads.submitReport(t, report, review))?.handed
       const where = handed === 'sent' ? '结论已交。要改的那几处已经直接交给原来的分支去改，不用你再做什么。'
         : handed === 'void' ? '结论已记下。你审查的那一版已经被用户退回去了，这次审查不算数：不会转给原来的分支，也不去告诉中控。' : '结论已交给中控。'
       return where + '用户看不到你交的这份：最后回复里把结论讲给他听，用平常话，不贴命令和依据的原文。'

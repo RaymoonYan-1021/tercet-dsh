@@ -29,7 +29,7 @@ const HOLD_MS = 5000, AGAIN_MS = 400
 /** 不分节、直接给正文的，有这么多个小标题、或者这么长，就是没照大纲来：照常显示，记一笔。 */
 const WHOLE_HEADS = 3, WHOLE_MAX = 1200
 /** 去查、去看的工具：这时候进度写“正在查资料”。 */
-const LOOKS = /^(?:web_|mcp__|read|grep|glob|ls|list|find|skill$|thread_frames$|project_recall$)/
+const LOOKS = /^(?:web_|mcp__|read|grep|glob|ls|list|find|skill$|thread_frames$|thread_read_earlier$|project_recall$)/
 /** 出错停下时给人看的一句，照 DSH 给的错误代码；认不出的就说出错了。 */
 const TROUBLE: Readonly<Record<string, string>> = { QUOTA: '余额不足', ACCOUNT_QUOTA: '余额不足', HTTP_402: '余额不足', TRANSPORT: '网络断了', STREAM_CLOSED: '网络断了', TIMEOUT: '网络超时', HTTP_408: '网络超时', RATE_LIMIT: '请求太频繁', HTTP_429: '请求太频繁', SERVER: '模型那边出错了', EMPTY_RESPONSE: '模型没有回话', AUTH: '登录失效了', ACCOUNT_SIGN_IN_REQUIRED: '登录失效了', ACCOUNT_TOKEN_INVALID: '登录失效了', CONTEXT_WINDOW_EXCEEDED: '对话太长了' }
 /** 这一次调用是被停下的，不是被退回的（DSH 给的错误代码）。 */
@@ -166,6 +166,11 @@ export function copied(old: string, next: string): boolean {
 export const mostOf = (text: string, find: string): boolean => find.length >= text.length * 0.6 && find.trim().split(/\n\s*\n/).length >= 4
 /** 说明写进方括号里：一行，Markdown 的记号转义，读回来还是这几个字（client.js 的 figureAlt 同一个写法）。 */
 export const captionOf = (text: string): string => text.replace(/\s+/g, ' ').trim().replace(/[\\[\]*`<&]/g, '\\$&')
+/** 照编号、标题认是哪一份，一字不差才算：编号只认得出一份，标题一样的有几份就给几份。 */
+export function docsNamed(all: readonly ShownRecord[], doc: string): ShownRecord[] {
+  const want = doc.trim(), one = all.find(x => docIdOf(x) === want.toLowerCase() || x.id === want)
+  return one ? [one] : all.filter(x => x.title === want)
+}
 const short = (text: string): string => { const all = [...text.replace(/\s+/g, ' ').trim()]; return all.length > 24 ? all.slice(0, 24).join('') + '…' : all.join('') }
 
 /** 正写着的一节，隔多久在盘上留一笔。 */
@@ -203,8 +208,8 @@ export class Docs {
       const mine = open ?? last
       if (mine) return mine
     }
-    const want = doc.trim(), named = all.filter(x => x.title === want), found = all.find(x => docIdOf(x) === want.toLowerCase() || x.id === want) ?? (named.length === 1 ? named[0] : undefined)
-    if (found) return found
+    const want = doc.trim(), named = docsNamed(all, want)
+    if (named.length === 1) return named[0]!
     if (named.length) throw new Miss(`有 ${named.length} 份都叫「${want}」，填编号：${named.map(docIdOf).join('、')}`)
     if (t.shown?.some(x => x.kind === 'file' && (x.title === want || x.path?.toLowerCase().endsWith(want.toLowerCase())))) throw new Miss(`「${want}」是一个文件，不是文档：在你副本里的，直接改那个文件`)
     throw new Miss(`没有“${short(want)}”这份文档。${all.length ? `现在有：${all.slice(-8).map(x => `「${x.title}」（${docIdOf(x)}）`).join('、')}` : `你还没有写过文档，要新写一份用 ${NEW_DOC}`}`)

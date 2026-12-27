@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect as check, it } from 'vitest'
 import { Delivery, inTheWay } from './delivery.js'
 import { hooksFor } from './hooks.js'
 import { apply } from './index.js'
-import { ordersText } from './orchestrate.js'
+import { ordersText, waitingFor } from './orchestrate.js'
 import { failureText } from './pickup.js'
 import { isPluginNote } from './quick.js'
 import { backText, expirePoints, pinnedRefs, pointRef, POINTS, POINTS_KEEP_MS, POINTS_MAX, pointsEnd, refusal, rewindView, type RewindPoint } from './rewind.js'
@@ -226,9 +226,12 @@ describe.runIf(process.platform === 'win32')('退回和撤销', () => {
     expect(view(b.id)).toEqual({ points: [{ id: 'm1', withdraws: true }, { id: 'm2' }] })
     expect(await service.rewind.back(b.id, 'm2')).toEqual({ withdrew: false })
     expect(rec(b.id)).toMatchObject({ status: 'packaged', package: { name: first } }); expect(text(b.wt, 'a.txt')).toBe('交付的\n')
+    // 交了这一版以后又交过结论：版收回了，结论跟着不算，不然等着它的分支会当它做完了
+    await patch(b.id, { report: '另外看了一处' }); expect(waitingFor({ after: [b.id] }, [rec(b.id)])).toHaveLength(1)
     expect(await service.rewind.back(b.id, 'm1')).toEqual({ withdrew: true })
     expect(rec(b.id)).toMatchObject({ status: 'working', stopped: 'user', rewound: { id: 'm1', withdrew: true } })
     expect([rec(b.id).package, rec(b.id).summary, text(b.wt, 'a.txt')]).toEqual([undefined, undefined, undefined])
+    expect(rec(b.id).report).toBeUndefined(); expect(waitingFor({ after: [b.id] }, [rec(b.id)])).toHaveLength(1)
     await service.disk.idle()
     expect(existsSync(zip)).toBe(false); expect(rec(b.id).diskPackages).toBeUndefined()
     await expect(runWriteback(service, b.id, 'Apply')).rejects.toThrow('还没有写回包')

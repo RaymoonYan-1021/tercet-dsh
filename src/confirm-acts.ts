@@ -10,7 +10,7 @@
  */
 import { BUDGET_CHOICES, spentOut, tokensText } from './budget.js'
 import { COORDINATOR } from './memory-bin.js'
-import { byUser, leftUnwritten } from './orchestrate.js'
+import { byUser, leftUnwritten, wasIn } from './orchestrate.js'
 import { wrote } from './rewind.js'
 import { deleteBranch, runWriteback } from './routes.js'
 import { BUDGET_EXHAUSTED, UserFacingError, type ThreadsService } from './service.js'
@@ -71,8 +71,6 @@ function moved(a: OnBranch): string {
   return done ? done : card.version === now.version ? '' : '它手上的改动变了（刚交付、写回或撤销过）'
 }
 
-/** 标成已完成了的、停下来等他的，看之前是什么样。 */
-const wasIn = (t: ThreadRecord): ThreadRecord['status'] => (t.status === 'resolved' ? t.resolvedFrom : t.status === 'waiting-user' ? t.askedFrom : undefined) ?? t.status
 /** 手上有一版还没（全）写回项目。 */
 const unwritten = (t: ThreadRecord): boolean => Boolean(t.package) && (['packaged', 'conflict'].includes(wasIn(t)) || leftUnwritten({ ...t, status: wasIn(t) }) > 0)
 /** 写回过、现在还能撤销。 */

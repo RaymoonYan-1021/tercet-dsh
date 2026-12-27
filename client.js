@@ -6438,6 +6438,7 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         thread_doc_outline: (props) => h(ShownStep, { ...props, words: ['改了大纲', '大纲没有改成', '正在改大纲…'] }),
         thread_doc_finish: (props) => h(ShownStep, { ...props, words: ['写完了', '还没写完', '正在收尾…'] }),
         thread_doc_read: (props) => h(ShownStep, { ...props, words: ['读了一遍文档', '没有读到文档', '正在读文档…'] }),
+        thread_read_earlier: (props) => h(ShownStep, { ...props, words: ['看了前面的分支交下的', '没有看到前面的分支交下的', '正在看前面的分支交下的…'] }),
         thread_doc_replace: (props) => h(ShownStep, { ...props, words: ['改了文档里的一段', '文档没有改成', '正在改文档…'] }),
         thread_doc_image: (props) => h(ShownStep, { ...props, words: ['往文档里放了一张图片', '图片没有放进文档', '正在往文档里放图片…'] }),
         thread_doc_insert: (props) => h(ShownStep, { ...props, words: ['在文档里加了一段', '文档没有改成', '正在改文档…'] }),
