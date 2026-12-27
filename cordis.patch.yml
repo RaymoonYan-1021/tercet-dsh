@@ -1,0 +1,18 @@
+# tercet-dsh 公共层：登记 ctx.tercet、同步、写入守门、出包、预算。
+# 不挂 worktree / forge：建副本的零件请在插件页打开官方「Change requests & worktrees」。
+- insert:
+    - id: tercet-dsh
+      name: tercet-dsh
+      config:
+        defaultProvider: deepseek-account
+        defaultModel: deepseek-flash
+        defaultReasoningEffort: high
+        budgetTokens: 20000000
+        maxRunning: 3
+        isolation: true
+    # 不依赖任何服务的门：赶在网页服务开张之前站好，只放真的界面进来（src/door.ts）
+    - id: tercet-dsh-door
+      name: tercet-dsh/door
+    # 不依赖任何服务的小看门：主体没加载起来时把原因写进日志
+    - id: tercet-dsh-watchdog
+      name: tercet-dsh/watchdog

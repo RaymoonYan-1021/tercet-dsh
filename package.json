@@ -1,0 +1,76 @@
+{
+  "name": "tercet-dsh",
+  "version": "0.3.0",
+  "description": "A three-column project workspace for the DeepSeek Harness desktop app: projects, one coordinator, and branches that each work in their own git copy. Windows only.",
+  "license": "MIT",
+  "private": true,
+  "author": "YAN",
+  "homepage": "https://github.com/RaymoonYan-1021/tercet-dsh#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RaymoonYan-1021/tercet-dsh.git"
+  },
+  "bugs": "https://github.com/RaymoonYan-1021/tercet-dsh/issues",
+  "type": "module",
+  "os": [
+    "win32"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "three-column",
+    "multi-agent",
+    "git-worktree",
+    "windows"
+  ],
+  "exports": {
+    ".": "./lib/index.js",
+    "./preset/coordinator": "./lib/entry-coordinator.js",
+    "./preset/worker": "./lib/entry-worker.js",
+    "./preset/kid": "./lib/entry-kid.js",
+    "./watchdog": "./lib/watchdog.js",
+    "./door": "./lib/entry-door.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.3",
+    "node": ">=20"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": [
+        "./cordis.patch.yml",
+        "./presets/coordinator.patch.yml",
+        "./presets/worker.patch.yml",
+        "./presets/kid.patch.yml"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-subagent"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/stamp.mjs",
+    "test": "node scripts/test.mjs",
+    "pack": "node scripts/pack.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,8 @@
+# esbuild（测试工具带来的）不需要跑安装脚本；不写这几行，新版 pnpm install 会报错收尾
+packages:
+  - .
+ignoredBuiltDependencies:
+  - esbuild
+allowBuilds:
+  esbuild: false
+strictDepBuilds: false

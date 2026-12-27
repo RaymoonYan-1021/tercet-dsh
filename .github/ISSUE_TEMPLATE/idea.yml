@@ -1,0 +1,13 @@
+name: 想要一个功能 / Feature request
+description: 说说你想做成什么事
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: 你想做成什么事，现在卡在哪
+    validations: { required: true }
+  - type: textarea
+    id: how
+    attributes:
+      label: 你觉得怎么做合适（可不填）

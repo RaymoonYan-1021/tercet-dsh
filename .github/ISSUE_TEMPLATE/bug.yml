@@ -1,0 +1,25 @@
+name: 出问题了 / Bug report
+description: 用着不对、报错、界面乱了
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 贴日志、截图之前看一眼，里面可能有你的任务内容、文件名和路径。安全问题请走 Security 页，不要发在这里。
+  - type: input
+    id: versions
+    attributes:
+      label: 版本
+      description: Windows、DeepSeek Harness、插件各是哪一版
+      placeholder: Windows 11 24H2 / DSH 0.4.0-rc.1 / Tercet 0.3.0
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: 做了什么，看到什么，本来应该怎样
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 「项目」页右上角的齿轮 →「复制最近的日志」
+      render: text

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Tercet",
+    "description": "Turns DeepSeek Harness into a three-column workflow: projects on the left, one coordinator thread in the middle that splits work, and branches on the right that each work in their own git checkout and deliver a write-back package.",
+    "detail": "docs/DETAIL.md"
+  }
+}

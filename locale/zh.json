@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Tercet",
+    "description": "把 DeepSeek Harness 变成三栏开发模式：左栏项目、中间一个讨论串负责拆活派活、右栏各个分支在自己的代码副本里干活，做完出写回包或经你确认后写回项目。",
+    "detail": "docs/DETAIL.md"
+  }
+}
