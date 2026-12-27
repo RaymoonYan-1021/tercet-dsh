@@ -41,7 +41,7 @@ A single long chat gets slow and muddled, and separate tasks bleed into each oth
 
 ## Install
 
-Requires Windows, [DeepSeek Harness desktop](https://github.com/deepseek-ai/deepseek-harness) 0.2.2 or later (tested on 0.4.0-rc.1) and [git](https://git-scm.com/download/win) 2.43 or later.
+Requires Windows, [DeepSeek Harness desktop](https://github.com/deepseek-ai/deepseek-harness) 0.4.0-rc.1 or later (upgrade first if yours is older) and [git](https://git-scm.com/download/win) 2.43 or later.
 
 1. Run `git clone https://github.com/RaymoonYan-1021/tercet-dsh.git`, or use **Code → Download ZIP** and extract it, into a folder that will stay put.
 2. Open DeepSeek Harness once, then **quit it completely** from the tray icon.

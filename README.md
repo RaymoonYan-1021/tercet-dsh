@@ -10,7 +10,7 @@
 
 [English](README.en.md) · [使用说明](docs/使用说明.md) · [更新记录](CHANGELOG.md) · [参与开发](CONTRIBUTING.md)
 
-![License](https://img.shields.io/badge/license-MIT-black) ![Platform](https://img.shields.io/badge/platform-Windows-black) ![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2%2B-black)
+![License](https://img.shields.io/badge/license-MIT-black) ![Platform](https://img.shields.io/badge/platform-Windows-black) ![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.4.0--rc.1%2B-black)
 
 </div>
 
@@ -44,7 +44,7 @@
 
 需要：
 
-- Windows，[DeepSeek Harness 桌面版](https://github.com/deepseek-ai/deepseek-harness) 0.2.2 或更新（在 0.4.0-rc.1 上实测）
+- Windows，[DeepSeek Harness 桌面版](https://github.com/deepseek-ai/deepseek-harness) 0.4.0-rc.1 或更新，更旧的版本请先升级
 - [git](https://git-scm.com/download/win) 2.43 或更新
 
 步骤：

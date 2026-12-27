@@ -193,7 +193,7 @@ describe('4/5 初始设置与路径', () => {
 
   it('只限制最低 DSH 版本，不设上限：DSH 以后更新到哪一版都能装', () => {
     const pkg = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'))
-    expect(pkg.engines.dsh).toBe('>=0.2.2-rc.3')
+    expect(pkg.engines.dsh).toBe('>=0.4.0-rc.1')
     expect(Object.keys(pkg.peerDependencies ?? {}).filter(n => n.startsWith('@deepseek-ai/'))).toEqual([])
   })
 
