@@ -133,7 +133,7 @@ describe('分支停下，它的帮手一个都不留', () => {
     expect(x.alive()).toEqual(['a', 'b'])
     await stop(x); await x.still()
     expect(x.alive()).toEqual([]); expect(b.turns).toBe(1); expect(b.inbox.nextTurn).toEqual([])
-    expect(x.t().kidsOut).toEqual([{ id: 'a', name: 'branch-1/a' }, { id: 'b', name: 'branch-1/b' }])
+    expect(x.t().kidsOut).toMatchObject([{ id: 'a', name: 'branch-1/a', left: { why: 'stopped' } }, { id: 'b', name: 'branch-1/b', left: { why: 'stopped' } }])
   })))
   it('没停成的那个（DSH 报错）记日志，别的照样停；它的下一步也开不了工。分支没在干活时，用户在帮手自己的对话里跟它说话也一样，不算分支派的', () => world().then(x => using(x, async () => {
     await x.working('a', 'bad')
@@ -241,7 +241,7 @@ describe('没做完的，下次开工时说清楚', () => {
     const b = await x.working('a', 'b'), refresh = vi.spyOn(Delivery.prototype, 'refresh').mockRejectedValue(new Error('不该动副本'))
     ;(x.service.config as any).isolation = true; await x.threads.put('t', { ...x.t(), worktreePath: x.work, branch: 'thread/branch-1' })
     x.dsh.settle('b', 'aborted'); b.followup(human('第二件')); b.turns++
-    const told = x.notes(await x.step()); expect(told).toHaveLength(2); expect(told[0]).toContain('1 个帮手（branch-1/b）没做完'); expect(told[1]).toContain('还有 1 个在做（branch-1/a）'); expect(refresh).not.toHaveBeenCalled(); expect(x.alive()).toEqual(['a'])
+    const told = x.notes(await x.step()); expect(told).toHaveLength(2); expect(told[0]).toMatch(/刚收场的帮手[^]*branch-1\/b[^]*没做完/); expect(told[1]).toContain('还有 1 个在做（branch-1/a）'); expect(refresh).not.toHaveBeenCalled(); expect(x.alive()).toEqual(['a'])
     x.dsh.settle('a', 'completed'); b.followup(human('第三件')); await x.step(); expect(refresh).toHaveBeenCalledTimes(1)
   })))
   it('刚停下马上又说话：上一轮的帮手还没走干净，等它们走了才动副本', () => world().then(x => using(x, async () => {
@@ -268,7 +268,7 @@ describe('没做完的，下次开工时说清楚', () => {
   it('那句话：只有没做完的、只有补结果的都说得通；太长的结果截断', async () => {
     expect(unfinishedText([{ id: 'a', name: '' }])).toContain('你之前派出去的 1 个帮手没做完就停下了')
     expect(unfinishedText([{ id: 'a', name: 'x', result: 'R' }])).toBe('（插件提示，不是用户说的）你之前派出去的帮手里，有 1 个做完了的，结果当时没送到你这里，补在下面：\n\nR')
-    await using(await world(), async (x) => { const b = await x.working('a'); x.service.kidResults.missed(b, notice('a', 'completed', 'x'.repeat(9000))); await tick(); expect(x.t().kidsOut[0].result.length).toBeLessThan(4100); expect(x.t().kidsOut[0].result).toContain('太长没有带上') })
+    await using(await world(), async (x) => { const b = await x.working('a'); x.service.kidResults.missed(b, notice('a', 'completed', 'x'.repeat(9000))); await tick(); expect(x.t().kidsOut[0].result.length).toBeLessThan(4100); expect(x.t().kidsOut[0].result).toMatch(/中间省略 \d+ 字/) })
   })
 })
 

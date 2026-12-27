@@ -149,7 +149,7 @@ describe('审查按条交结果', () => {
   it('交给原来分支的话写清每一处；给中控的只有要用户定的、和没交过去的', () => {
     const fix = { ...f('空列表会白屏'), kind: 'fix' as const }, ask = { ...f('旧入口留不留'), kind: 'ask' as const }
     const target = thread({ name: 'branch-1', title: '登录' })
-    expect(reviewFixText([fix])).toBe('审查查出这几处，改完重新交付：\n1. 空列表会白屏。在哪：src/a.ts 第 3 行。什么情况下：列表为空时。后果：白屏\n（这几条是另一个分支看了你的改动后提的，不是用户的原话。逐条核对：确有其事的改掉、验证好，再用 thread_done 交付；核对后不成立的不用改，在 risks 里写明是哪条、为什么。）')
+    expect(reviewFixText([fix])).toMatch(/^审查查出这几处，改完重新交付：\n审查1\. 空列表会白屏。在哪：src\/a\.ts 第 3 行。什么情况下：列表为空时。后果：白屏\n（这几条是另一个分支看了你的改动后提的，不是用户的原话。逐条核对：.*不成立的 invalid 填 true、写清为什么。.*）$/)
     expect(reviewBackText(reviewer({ verdict: 'fix', findings: [fix], handed: 'sent' }), target)).toBe('')
     expect(reviewBackText(reviewer({ verdict: 'ok', findings: [] }), target)).toBe('')
     expect(reviewBackText(thread({ report: 'x' }), target)).toBe('')
@@ -160,8 +160,9 @@ describe('审查按条交结果', () => {
   })
   it('原来那个分支底下的一句、看板、用户要“审查完告诉我”时的全文', () => {
     const fix = { ...f('空列表会白屏'), kind: 'fix' as const }, ask = { ...f('旧入口留不留'), kind: 'ask' as const }, held = (name: string) => ({ package: { name } as never })
-    expect(reviewVerdict(thread({ report: '看过了\n**可以写回**' }), held('p1'))).toBe('可以写回') // 只交了一段话的：还是取最后一句
-    expect(reviewVerdict(reviewer({ verdict: 'ok', findings: [] }), held('p1'))).toBe('可以写回')
+    expect(reviewVerdict(thread({ report: '看过了\n**可以写回**' }), held('p1'))).toBe('可以写回（没记下看的是哪一版）') // 只交了一段话的：还是取最后一句
+    const known = { reviewed: { pkg: 'p1', head: 'h' } }, same = { package: { name: 'p1', head: 'h' } as never }
+    expect(reviewVerdict({ ...thread({ report: '看过了\n**可以写回**' }), ...known }, same)).toBe('可以写回'); expect(reviewVerdict({ ...reviewer({ verdict: 'ok', findings: [] }), ...known }, same)).toBe('可以写回')
     expect(reviewVerdict(reviewer({ verdict: 'fix', findings: [fix, ask], handed: 'sent', pkg: 'p1' }), held('p1'))).toBe('改完再写回，有 1 处要你拿主意')
     expect(reviewVerdict(reviewer({ verdict: 'fix', findings: [fix], handed: 'sent', pkg: 'p1' }), held('p2'))).toBe('查出的 1 处已经让它改过一轮') // 它交了新的一版
     expect(reviewVerdict(reviewer({ verdict: 'fix', findings: [fix], handed: 'spent' }), held('p2'))).toBe('改完再写回')

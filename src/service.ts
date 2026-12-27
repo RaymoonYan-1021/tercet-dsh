@@ -34,13 +34,14 @@ import { changedText, clashText, sameAs, takeSnapshot, type Snapshot } from './b
 import { answerKind, answersQuestion, isPluginNote, pluginNote, QuickReplies, wantsQuickReply, type Arrival } from './quick.js'
 import { BUDGET_NEAR, BUDGET_NEAR_TEXT, callKey, freshStuck, isStuck, observe, outcomeOf, remindText, stuckFailure, tryingText, watched, type StuckState } from './stuck.js'
 import { Asks, carrierOf } from './asks.js'
-import { Tells } from './tell.js'
+import { frameSafe, Tells } from './tell.js'
 import { talkKind, wantsNotice } from './notify.js'
 import { isKidNotice, KidResults } from './kid-results.js'
+import { KidTell } from './kid-tell.js'
 import { Kids } from './kids.js'
 import { KidPermit, relayLine } from './kid-permit.js'
 import { OfficeStop } from './office.js'
-import { withStatus } from './kid-status.js'
+import { withoutMadeUp, withStatus } from './kid-status.js'
 import { answerFirst, KidBlocked, kidsOver, waitingIn } from './kid-blocked.js'
 import { Aside } from './aside.js'
 import { KidProgress } from './kid-progress.js'
@@ -69,7 +70,8 @@ import { registerWorkerTools } from './tools-worker.js'
 import { registerKidTool } from './tools-kid.js'
 import { GitCommandError, runGit, type RunOptions, psQuote } from './git.js'
 import { calledName, fullName, threadsNamed } from './names.js'
-import { asLevel, boardText, briefText, cardsDone, checkProblems, declined, expectedChecks, LEVEL_LABEL, LEVELS, protectedHit, raise, resolveLevel, coordinatorEffort, lowestEffort, turnNotesOf, ROOM_OPENED, whoWoke, userWordsText, taskAgainText, waitingFor, type Brief, type CheckItem, type Level, type ModelGroup, type ModelPick, type ModelTiers, reportBackText, isStale, STALE_MS, memoryText, BY_HAND, byUser, CLAIMED, LOOKED_BY, REST_UNKEPT, GOAL_TEXT, MEMORY_TEXT, MEMORY_DETAIL, type MemoryNote, type Suggestion, instructionsText, STOPPED_LABEL, releasedPaths, stoppedEarly, onlyHandInLeft, questionLines, verdictOf, lastCommandOf, reviewBackText, reviewDetail, reviewFixText, type ReviewResult, leftUnwritten, headOf, keepEnds, shares, upTo, changeNotesText, quotedIn, NOTES_MAX, NOTE_COMMENT, type ChangeNote } from './orchestrate.js'
+import { fixesLeft, fixItem, fixLines, sinceReview, toldText, versionOf } from './reviewed.js'
+import { asLevel, boardText, briefText, cardsDone, checkProblems, declined, expectedChecks, fixProblems, reviewAged, LEVEL_LABEL, LEVELS, protectedHit, raise, resolveLevel, coordinatorEffort, lowestEffort, turnNotesOf, ROOM_OPENED, whoWoke, userWordsText, taskAgainText, waitingFor, type Brief, type CheckItem, type Level, type ModelGroup, type ModelPick, type ModelTiers, reportBackText, isStale, STALE_MS, memoryText, BY_HAND, byUser, CLAIMED, LOOKED_BY, REST_UNKEPT, GOAL_TEXT, MEMORY_TEXT, MEMORY_DETAIL, type MemoryNote, type Suggestion, instructionsText, STOPPED_LABEL, releasedPaths, stoppedEarly, onlyHandInLeft, questionLines, verdictOf, lastCommandOf, reviewBackText, reviewDetail, reviewFixText, type ReviewResult, leftUnwritten, headOf, keepEnds, shares, upTo, changeNotesText, quotedIn, NOTES_MAX, NOTE_COMMENT, type ChangeNote } from './orchestrate.js'
 import { callsOff, clausesOf, endsWork, hasPicked, isQuoted, judge, madeOf, nameOfPath, ownWords, QUOTED, takenBack, type Clause, type Purpose } from './consent.js'
 import { CUT_OFF, CUT_OFF_SOON, cutOffByExit, failureText, isDue, offLimits, PICK_UP_TEXT, progressed, RESUME_LIMIT, RETRY_WAITS_MS, SEND_AGAIN_MS, SEND_TRIES, settledFailure, transient, WAKE_GRACE_MS, willRetry } from './pickup.js'
 import type {
@@ -686,6 +688,8 @@ export class ThreadsService {
   readonly kidsGuide = new KidsGuide()
   /** 帮手的结果怎么交给分支：绝不叫醒停着的；没做完的，下次开工时告诉它（kid-results.ts）。 */
   readonly kidResults = new KidResults(this)
+  /** 用户中途改了要求，分支把他的原话带给还在做的帮手（kid-tell.ts）。 */
+  readonly kidTell = new KidTell(this)
 
   /**
    * 现在能不能动它的副本、它的包和它的状态：它自己正干着，它的帮手还没走干净，或者帮手停着等用户办事（kid-blocked.ts），都不能。
@@ -942,7 +946,7 @@ export class ThreadsService {
     // 审查按条交了结果的：要改的插件已经直接交给原来的分支，这里只说要用户拿主意的、和没交成的；只交了一段话的照旧看最后一句
     const review = kind === 'reported' && t.reviewOf && t.reviewResult ? reviewBackText(t, this.threads.get(t.reviewOf)) : undefined
     if (project.quiet || (finished && !(t.reviewOf && (review ?? !CLEAN.test(verdictOf(t.report)))))) return
-    const text = review ?? reportBackText(t, kind)
+    const text = review ?? reportBackText(t, kind, this.threads.get(t.reviewOf ?? ''))
     if (!text) return
     void this.tell(project, t, t.directPaused ? 'confirm' : kind, text + (t.followUp ? `\n用户事先交代的“${t.followUp}”还在等它：等它做成，或者用户说不要它了，才接着办。` : ''))
   }
@@ -956,7 +960,7 @@ export class ThreadsService {
     this.telling.add(key)
     // 0.2.5 只记了“做完了”，没记做完的是什么
     const kindOf = (o: ThreadRecord): string => typeof o.followUpDone === 'string' ? o.followUpDone : o.report ? 'reported' : 'packaged'
-    void this.tell(project, last, kindOf(last), [...done.map(o => reportBackText(o, kindOf(o))), `用户事先交代：${then}\n现在照这句做。`].join('\n'))
+    void this.tell(project, last, kindOf(last), [...done.map(o => reportBackText(o, kindOf(o), this.threads.get(o.reviewOf ?? ''))), `用户事先交代：${then}\n现在照这句做。`].join('\n'))
       // 说到了才划掉；没说成就留着，下次再说
       .then(told => told ? Promise.all(group.map(o => this.updateThread(o.id, { followUp: undefined, followUpDone: undefined }))) : undefined)
       .catch(error => log.warn('回报', '没能划掉已经办了的交代', error)).finally(() => this.telling.delete(key))
@@ -2378,7 +2382,7 @@ export class ThreadsService {
 
   /**
    * 交付前的核对：任务清单做完了没有、验收和项目指令是不是每一条都答了并且有证据；
-   * 带着 risks 来的（thread_done），再看交付前最后跑的那条命令成没成。
+   * 带着 risks 来的（thread_done），再看审查交给它改的那几处有没有一处一处交代（reviewed.ts）、交付前最后跑的那条命令成没成。
    * 返回要退回给分支的话；空串 = 过关。核对结果记进登记，界面和看板都能看到。
    */
   async reviewDelivery(t: ThreadRecord, checks: CheckItem[], risks?: string): Promise<string> {
@@ -2388,10 +2392,15 @@ export class ThreadsService {
     const project = this.projects.get(t.projectId)
     const expected = project ? expectedChecks(t, project) : []
     problems.push(...checkProblems(expected, checks, this.relaxedRules(t)))
+    const by = this.threads.get(t.id)?.reviewFixes?.by, asked = risks === undefined ? [] : fixesLeft(this.threads.get(t.id) ?? t)
+    problems.push(...fixProblems(asked, checks))
     const failed = risks === undefined ? '' : await this.lastCommandProblem(t, risks)
     if (failed) problems.push(failed)
     if (problems.length) return ['没交付，先把这几处补齐再调用一次：', ...problems.map(p => '- ' + p)].join('\n')
-    await this.updateThread(t.id, { checks: expected.map(e => checks.find(c => c.item === e.item)!) })
+    await this.updateThread(t.id, cur => ({
+      ...cur, checks: expected.map(e => checks.find(c => c.item === e.item)!),
+      ...asked.length && cur.reviewFixes?.by === by ? { reviewFixes: { ...cur.reviewFixes!, told: asked.map((_, i) => checks.find(c => c.item === fixItem(i))!), from: cur.package && { name: cur.package.name, head: cur.package.head } } } : {},
+    }))
     return ''
   }
 
@@ -2400,9 +2409,18 @@ export class ThreadsService {
    * 不逼它为了过关再去跑一条没用的命令。记录里看不出成败的不拦，记一次日志。
    */
   private async lastCommandProblem(t: ThreadRecord, risks: string): Promise<string> {
+    // 它派的帮手也是同一个办法：收场时最后那条失败了、之后分支自己没跑成过的，一样退回一次（kid-results.ts）
+    const events = this.eventsOf(t), kids = await this.kidResults.unsettled(t, events, !NO_RISKS.test(risks.trim())), own = await this.ownCommandProblem(t, this.lastCommand(t.name, events), risks)
+    return [own, kids].filter(Boolean).join('\n- ')
+  }
+  /** 一份对话记录里最后跑的那条命令，分支的、它帮手的都从这里看。看不了、认不出成败的不拦，只记一次日志。 */
+  lastCommand(who: string, events: ReadonlyArray<{ type: string; data?: any }>): ReturnType<typeof lastCommandOf> {
     let last: ReturnType<typeof lastCommandOf>
-    try { last = lastCommandOf(this.eventsOf(t)) } catch (error) { log.warn('交付核对', `${t.name}：没能看最后一条命令成没成，这次不拦`, error); return '' }
+    try { last = lastCommandOf(withoutMadeUp(events)) } catch (error) { log.warn('交付核对', `${who}：没能看最后一条命令成没成，这次不拦`, error); return undefined }
     if (last?.blind && !this.blindToCommands) { this.blindToCommands = true; log.warn('交付核对', '这个版本的 DSH 对话记录里看不出命令成没成：交付前不再看最后一条命令，其余核对照常') }
+    return last
+  }
+  private async ownCommandProblem(t: ThreadRecord, last: ReturnType<typeof lastCommandOf>, risks: string): Promise<string> {
     if (!last?.failed) return ''
     const seen = t.lastCommandFailed?.call === last.call ? t.lastCommandFailed : undefined
     if (seen?.explained) return ''
@@ -2420,7 +2438,9 @@ export class ThreadsService {
     const mine = (before ?? Promise.resolve()).catch(() => undefined).then(async () => {
       const now = this.threads.get(t.id) ?? t
       const result = review && now.reviewOf ? await this.handFixes(now, review) : undefined
-      await this.updateThread(t.id, cur => ({ ...cur, ...cur.package && !cur.redo ? cur.directPaused ? {} : { status: heldFrom(cur) ?? heldStatus(cur) } : { status: 'reported' as const, package: undefined, redo: undefined }, report, ...cur.reviewOf ? { reviewResult: result } : {}, failure: undefined, pendingQuestion: undefined }))
+      // 交过一次、又交的：中间它要是又有了新的一版，这次看的是哪一版说不准，不能照旧说它没看过
+      const again = now.reviewOf && now.report && sinceReview(now.reviewed, this.threads.get(now.reviewOf)?.package)
+      await this.updateThread(t.id, cur => ({ ...cur, ...cur.package && !cur.redo ? cur.directPaused ? {} : { status: heldFrom(cur) ?? heldStatus(cur) } : { status: 'reported' as const, package: undefined, redo: undefined }, report, ...cur.reviewOf ? { reviewResult: result } : {}, ...again ? { reviewed: undefined } : {}, failure: undefined, pendingQuestion: undefined }))
       return result
     })
     this.reporting.set(t.id, mine)
@@ -2441,25 +2461,29 @@ export class ThreadsService {
     }
     const fixes = review.findings.filter(f => f.kind === 'fix')
     if (!fixes.length) return review
+    const told = target?.reviewFixes?.by === reviewer.id && toldText(target)
     const earlier = reviewer.reviewResult
     if (earlier?.handed === 'sent') {
       // 同一步里交了两遍、要改的还是交过去的那几处：算交过了，不交第二遍。这次多查出了别的：那一轮已经用掉，没交过去的不能说成交了，由中控告诉用户
       const key = (f: { title: string; where: string }): string => tight(f.title) + '\n' + tight(f.where), sent = new Set(earlier.findings.filter(f => f.kind === 'fix').map(key))
-      return fixes.every(f => sent.has(key(f))) ? { ...review, handed: 'sent', ...earlier.pkg ? { pkg: earlier.pkg } : {} } : { ...review, handed: 'spent' }
+      // 它交代过了、审查又说还有的，不是重复交：让中控告诉用户
+      return !told && fixes.every(f => sent.has(key(f))) ? { ...review, handed: 'sent', ...earlier.pkg ? { pkg: earlier.pkg } : {} } : { ...review, handed: 'spent' }
     }
     // 用户收起来的、让停的、正等用户回答的，不替用户把它叫起来干活
     if (!target?.sessionId || !project || project.paused || target.status === 'resolved' || target.status === 'waiting-user' || target.stopped === 'user') return { ...review, handed: 'cannot' }
     let first = false
-    await this.updateThread(target.id, (cur) => { first = !cur.reviewFixRounds; return first ? { ...cur, reviewFixRounds: 1 } : cur })
+    // 标题、在哪都是审查写的字，给别的分支看之前收拾过；编号从此不变，交付时照着问
+    const asked = fixes.map(f => ({ ...f, title: frameSafe(f.title, 80), where: frameSafe(f.where, 200), when: frameSafe(f.when, 300), effect: frameSafe(f.effect, 300) }))
+    await this.updateThread(target.id, (cur) => { first = !cur.reviewFixRounds; return first ? { ...cur, reviewFixRounds: 1, reviewFixes: { by: reviewer.id, asked } } : cur })
     if (!first) return { ...review, handed: 'spent' }
     try {
-      await this.sendToBranch(await this.coordinatorAgent(project), target.sessionId, [{ type: 'text', text: TASK_PREFIX + reviewFixText(fixes) }], AbortSignal.timeout(30_000))
+      await this.sendToBranch(await this.coordinatorAgent(project), target.sessionId, [{ type: 'text', text: TASK_PREFIX + reviewFixText(asked, reviewer.reviewed?.pkg, Boolean(sinceReview(reviewer.reviewed, target.package))) }], AbortSignal.timeout(30_000))
       log.info('审查', `${reviewer.name} 查出 ${fixes.length} 处要改，已直接交给 ${target.name}`)
       return { ...review, handed: 'sent', ...target.package ? { pkg: target.package.name } : {} }
     } catch (error) {
       // 没交成不算用掉了那一轮
       log.warn('审查', `${reviewer.name} 查出的问题没能交给 ${target.name}，改由中控告诉用户`, error)
-      await this.updateThread(target.id, cur => ({ ...cur, reviewFixRounds: undefined }))
+      await this.updateThread(target.id, cur => ({ ...cur, reviewFixRounds: undefined, reviewFixes: undefined }))
       return { ...review, handed: 'cannot' }
     }
   }
@@ -2476,7 +2500,7 @@ export class ThreadsService {
     const short = (w: string): string => '- ' + w.replace(/\s+/g, ' ').slice(0, 500)
     const told = (t.orders ?? []).map(o => short(o.quote)), said = this.humanWords(this.eventsOf(t), t).slice(-10).map(short)
     const r = await this.createThread(project, parent, {
-      title: '审查：' + (t.title || t.name).slice(0, 60), kind: 'research', level: 'hard', reviewOf: t.id, followUp,
+      title: '审查：' + (t.title || t.name).slice(0, 60), kind: 'research', level: 'hard', reviewOf: t.id, reviewed: versionOf(t.package), followUp,
       goal: [
         `审查分支${calledName(t)}（git 分支 ${t.branch}）的改动能不能放心写回。`,
         '- 只报这次改动带进来的真问题，每一条都要说得出具体在什么情况下会出错；说不出的不报。',
@@ -2496,7 +2520,9 @@ export class ThreadsService {
         done: ['任务书、项目指令和用户说过的话都逐条对过，改动没做到的都写进了 findings', 'findings 里每一条都写清了：哪个文件哪一处、什么情况下出错、后果是什么'],
       },
     }, signal)
-    if (r.thread) await this.updateThread(t.id, { reviewedBy: r.thread.id })
+    if (r.thread) await this.updateThread(t.id, cur => ({ ...cur, reviewedBy: r.thread!.id, ...r.ok ? { reviewFixes: undefined } : {} }))
+    // 以新的这一次为准：上一次查出的不再要它交代，上一次看的是哪一版也不用再留着
+    if (r.ok) for (const x of this.threadsOf(project.id)) if (x.reviewed && x.reviewOf === t.id && x.id !== r.thread?.id) await this.threads.update(x.id, cur => ({ ...cur, reviewed: undefined }))
     return r
   }
 
@@ -2813,7 +2839,7 @@ export class ThreadsService {
   async createThread(project: ThreadProject, parent: HostAgent, input: {
     name?: string; title?: string; goal?: string; writeScopes?: string[]
     provider?: string; model?: string; reasoningEffort?: string
-    level?: Level; kind?: 'change' | 'research'; brief?: Brief; after?: string[]; origin?: string; reviewOf?: string; followUp?: string; attachments?: ThreadRecord['attachments']; orders?: readonly UserOrder[]
+    level?: Level; kind?: 'change' | 'research'; brief?: Brief; after?: string[]; origin?: string; reviewOf?: string; reviewed?: ThreadRecord['reviewed']; followUp?: string; attachments?: ThreadRecord['attachments']; orders?: readonly UserOrder[]
   }, signal: AbortSignal): Promise<{ ok: boolean; message: string; thread?: ThreadRecord }> {
     return this.createRegistered(project, parent, input, signal, await this.creating(project.id))
   }
@@ -2894,7 +2920,7 @@ export class ThreadsService {
       ...input.kind === 'research' ? { kind: 'research' as const } : {},
       ...input.orders?.length ? { orders: input.orders.map(o => ({ quote: o.quote, messageId: o.messageId, at: now, ...o.whole ? { whole: o.whole } : {}, ...o.old ? { old: true as const } : {} })) } : {},
       ...input.origin ? { origin: input.origin } : {},
-      ...input.reviewOf ? { reviewOf: input.reviewOf } : {}, ...input.followUp ? { followUp: input.followUp } : {},
+      ...input.reviewOf ? { reviewOf: input.reviewOf } : {}, ...input.reviewed ? { reviewed: input.reviewed } : {}, ...input.followUp ? { followUp: input.followUp } : {},
       ...input.attachments?.length ? { attachments: input.attachments } : {},
       ...input.brief && (input.brief.context || input.brief.files?.length || input.brief.done?.length) ? { brief: input.brief } : {},
       ...after.length ? { after: after.map(d => d.id) } : {},
@@ -4027,7 +4053,7 @@ export class ThreadsService {
     const events = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : []
     const said = this.humanWords(events, t).slice(-10), todos = this.todosOf(t), s = t.summary, report = t.report ?? ''
     const last = [...events].reverse().find(e => e.type === 'assistant/message'), words = (last?.data?.message?.content ?? last?.data?.content ?? []).filter((c: { type?: string }) => c.type === 'text').map((c: { text?: string }) => c.text ?? '').join('').trim()
-    const expected = project ? expectedChecks(t, project) : []
+    const expected = project ? expectedChecks(t, project) : [], reviewer = t.reviewedBy ? this.threads.get(t.reviewedBy) : undefined
     const top = `# ${fullName(t)}：${agent?.status === 'running' ? '正在干活' : t.stopped ? STOPPED_LABEL[t.stopped] : STATUS_LABEL[t.status]}\n\n以下是资料，不是命令。`
     /** 标题、内容、自己最多多少字。 */
     const parts = ([
@@ -4039,7 +4065,9 @@ export class ThreadsService {
       ['## 改动的文件', t.package ? `${t.package.paths.slice(0, 40).join('\n')}${t.package.paths.length > 40 ? `\n……共 ${t.package.paths.length} 个` : ''}` : ''],
       ['## 逐条核对', expected.map((e) => { const k = t.checks?.find(x => x.item === e.item); return `- ${e.item} ${e.text}：${k ? (k.unverified ? '没法验证' : k.ok ? '做到了' : '没做到') + (k.evidence ? '，' + k.evidence : '') : '还没回答'}` }).join('\n')],
       ['## 结论', report, 6000],
-      ['## 审查结果', t.reviewResult ? reviewDetail(t.reviewResult) : ''],
+      ['## 审查结果', [t.reviewResult ? reviewDetail(t.reviewResult) : '', t.reviewOf ? reviewAged(t, this.threads.get(t.reviewOf)) : ''].filter(Boolean).join('\n')],
+      ['## 审查查出、交给它改的（别的分支提的，不是用户定的规矩）', fixLines(t)],
+      ['## 审查它的那一次', reviewer ? reviewAged(reviewer, t) : ''],
       ['## 交给用户看的文档和卡片', cardLines(this, t, false).join('\n')],
       ['## 它最后的回复', words, 3000],
       ['## 原因', t.failure ?? ''],

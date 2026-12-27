@@ -6713,8 +6713,8 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const ToldLines = (props) => h('div', { 'data-tercet-dsh-told': '', style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } }, ...props.lines.map((x, i) => h(ToldLine, { key: x.at + ':' + i, line: x })))
       /** 说出去的话确定对方没看到时，这一行最后说一声；看到了的、说不准的不写。最多五个字：右栏拖到最窄，还要给正文留出地方。 */
       const TOLD_STATE = { waiting: '还没看到', lapsed: '没看就作废', replaced: '被新的换掉', read: '已读到', answered: '已回答', held: '先放着', none: '没回答' }
-      /** 问话和回答（分支之间，asks.ts）和通气用同一种灰字，只有开头不一样：名字那一段、正文那一段各怎么起头，正文至少留多宽。“问你”“回答”跟着正文，名字太长收掉的是名字。 */
-      const TOLD_WHO = { out: (who) => ['问 ' + who, '：', '5em'], in: (who) => [who, '\u00a0问你：', '7.5em'], back: (who) => [who, '\u00a0回答：', '7.5em'], lost: (who) => ['没问成 ' + who, '：', '5em'] }
+      /** 问话和回答（分支之间，asks.ts）和通气用同一种灰字，只有开头不一样：名字那一段、正文那一段各怎么起头，正文至少留多宽。“问你”“回答”跟着正文，名字太长收掉的是名字。passed、handed、unpassed：照你的话一个传一个时，转给下一个的、别的分支转来的、没传到的。 */
+      const TOLD_WHO = { out: (who) => ['问 ' + who, '：', '5em'], in: (who) => [who, '\u00a0问你：', '7.5em'], back: (who) => [who, '\u00a0回答：', '7.5em'], lost: (who) => ['没问成 ' + who, '：', '5em'], passed: (who) => ['转给 ' + who, '：', '5em'], handed: (who) => [who, '\u00a0转来：', '7.5em'], unpassed: (who) => ['没传到 ' + who, '：', '5em'] }
       /** 一行写不下的收成省略号，点一下（回车、空格也行）就地展开整句，再点收起；写得下的点不了。写不写得下按实际宽度量。
        * 收着时分三段：对方的名字、正文、下落。下落从不缩；先缩正文，至少留五个字宽（连冒号；本来就不超过五个字的不缩），再轮到名字缩。 */
       function ToldLine(props) {
@@ -7884,7 +7884,9 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const unverified = (me.checks || []).filter(c => c.unverified).length
         // 插件合出来的那一版（mergedIn）：点过写回、其实没写，这句要一直在，说清还没写、为什么、接下来点哪里。话长，照撞车那样另起一行写全，不截断
         const mergedIn = Boolean(pkg && pkg.mergedIn && me.status === 'packaged')
-        const about = me.status !== 'packaged' ? (left ? '另外 ' + left + ' 个文件你没挑，没有写进项目，还留在分支里' : '') : [mergedIn ? '还没写进项目：项目里有别的改动，插件已经合进这一版，分支没有再验证过' + (pkg.pickLost ? '，你先前去掉的勾也没有带过来' : '') + '。看过改动，再点“写回到项目”' : '', pkg && pkg.pickedFrom && pkg.pickedFrom.left.length ? '这一版只带你挑的文件，另外 ' + pkg.pickedFrom.left.length + ' 个不在里面，留在分支里' : '', pkg && pkg.outOfScope && pkg.outOfScope.length ? '有 ' + pkg.outOfScope.length + ' 个文件在说好的目录外面' : '', unverified ? '有 ' + unverified + ' 条没法验证' : '', me.review ? (me.review.done ? '审查：' + me.review.verdict : '另一个分支正在审查') : ''].filter(Boolean).join('；')
+        const about = me.status !== 'packaged' ? (left ? '另外 ' + left + ' 个文件你没挑，没有写进项目，还留在分支里' : '') : [mergedIn ? '还没写进项目：项目里有别的改动，插件已经合进这一版，分支没有再验证过' + (pkg.pickLost ? '，你先前去掉的勾也没有带过来' : '') + '。看过改动，再点“写回到项目”' : '', pkg && pkg.pickedFrom && pkg.pickedFrom.left.length ? '这一版只带你挑的文件，另外 ' + pkg.pickedFrom.left.length + ' 个不在里面，留在分支里' : '', pkg && pkg.outOfScope && pkg.outOfScope.length ? '有 ' + pkg.outOfScope.length + ' 个文件在说好的目录外面' : '', unverified ? '有 ' + unverified + ' 条没法验证' : '', me.review ? (me.review.done ? '审查：' + me.review.verdict : '另一个分支正在审查' + (me.review.verdict ? '，' + me.review.verdict : '')) : ''].filter(Boolean).join('；')
+        // 审查那句长的（看的是早先一版、几处改了几处没改）要写全：截掉的正好是写回之前最该知道的
+        const fully = Boolean(me.status === 'packaged' && me.review && String(me.review.verdict || '').length > 16)
         // 它最后说的话就在上面的对话里；只有插件自己加的说明才写出来
         const why = (me.stopped === 'early' && !String(me.lastWords || '').startsWith('（')) || /^中途出错停下了/.test(me.failure || '') ? '' : hl.sub
         // 写回的结果直接写在状态那一行，不另起一行；没成的才留着原文可以看。
@@ -7897,14 +7899,15 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
             onConfirm: (only) => { void writeback('Apply', only) }, onCancel: () => setPreview(null), onRedo: () => { void redo() }, onDecline: () => { void decline() }, onRebuild: () => { void rebuild() },
           }),
           details && result && !result.pending && !waits && h('pre', { key: 'out', style: { margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: 12, lineHeight: 1.6, maxHeight: 160, overflowY: 'auto', userSelect: 'text', color: C.secondary } }, result.output),
-          h(StatusLine, { key: 'line', dot: failed ? C.danger : groupOf(me) === 'confirm' ? hl.color : '', tip: hl.tip, title: (result && result.ok && said) || hl.line || hl.title, sub: error || (result && result.ok ? '' : said) || why || about, bad: Boolean(error || failed), wrap: mergedIn || waits || left > 0 || ['failed', 'conflict', 'waiting-user', 'working'].includes(me.status) },
+          h(StatusLine, { key: 'line', dot: failed ? C.danger : groupOf(me) === 'confirm' ? hl.color : '', tip: hl.tip, title: (result && result.ok && said) || hl.line || hl.title, sub: error || (result && result.ok ? '' : said) || why || about, more: error || said || why || me.status !== 'packaged' ? '' : ((me.review && me.review.why) || []).join('\n'), bad: Boolean(error || failed), wrap: mergedIn || fully || waits || left > 0 || ['failed', 'conflict', 'waiting-user', 'working'].includes(me.status) },
             failed && !result.pending && h(RowAction, { key: 'd', onClick: () => setDetails(!details) }, details ? '收起' : '详情'), ...actions)))
       }
 
       /** 输入框上面那一行：状态、说明，右边是能点的。 */
       function StatusLine(props) {
-        const { dot, title, tip, sub, bad, wrap, children } = props
-        const said = sub && h('span', { role: 'status', title: wrap ? undefined : sub, style: { flexShrink: 9999, minWidth: 0, color: bad ? C.danger : C.secondary, ...wrap ? { fontSize: FS.body, lineHeight: '20px', wordBreak: 'break-word', maxHeight: 80, overflowY: 'auto', scrollbarWidth: 'thin' } : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } } }, sub)
+        const { dot, title, tip, sub, more, bad, wrap, children } = props
+        // more：平时不写出来的那几句（审查查出的，它为什么没改），鼠标移到说明上才看得到
+        const said = sub && h('span', { role: 'status', title: [wrap ? '' : sub, more].filter(Boolean).join('\n') || undefined, style: { flexShrink: 9999, minWidth: 0, color: bad ? C.danger : C.secondary, ...wrap ? { fontSize: FS.body, lineHeight: '20px', wordBreak: 'break-word', maxHeight: 80, overflowY: 'auto', scrollbarWidth: 'thin' } : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } } }, sub)
         // 要写全的说明放在下一行，标题、圆点和按钮留在第一行，左边都对齐
         return h('div', { title: tip, style: { display: 'flex', flexDirection: 'column', paddingBottom: wrap && sub ? 6 : 0 } },
           h('div', { style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 14px', minHeight: 32 } },
@@ -8836,8 +8839,8 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const PICKED = 'var(--dsw-alias-interactive-bg-active, rgba(127,127,127,0.16))'
 
       const RULES_MAX = 16000
-      const AGENTS_LABEL = '这个项目同时最多几个 Agent 在干活'
-      /** 「项目设置」的“通用”页：名字和图标、项目指令、中控的思考强度、分支默认模型、同时最多几个 Agent。都是改了就存，没有另外的保存按钮。 */
+      const AGENTS_LABEL = '这个项目同时最多几个 Agent 在干活', KIDS_LABEL = '没说派几个时，最多派几个子 Agent'
+      /** 「项目设置」的“通用”页：名字和图标、项目指令、中控的思考强度、分支默认模型、同时最多几个 Agent、没说派几个时最多派几个。都是改了就存，没有另外的保存按钮。 */
       function GeneralPage(props) {
         const { project, refresh } = props
         const [data, setData] = React.useState(null)
@@ -8905,7 +8908,7 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const title = setHeading('通用')
         if (!data) return h(React.Fragment, null, title, h('div', { style: { marginTop: 12, fontSize: FS.body, color: error ? C.danger : C.secondary } }, error || '正在读取…'))
 
-        const agents = data.agents, co = data.coordinator, coName = effortName(co.effort, co.efforts), chosen = data.branchModel, group = chosen && data.groups.find(g => g.id === chosen.provider), model = group && group.models.find(m => m.id === chosen.model)
+        const agents = data.agents, kids = data.kids, co = data.coordinator, coName = effortName(co.effort, co.efforts), chosen = data.branchModel, group = chosen && data.groups.find(g => g.id === chosen.provider), model = group && group.models.find(m => m.id === chosen.model)
         const efforts = (model && model.reasoning && model.reasoning.efforts) || [], down = (list) => [...list].reverse()
         const setBranch = (m) => { void save({ branchModel: m }) }
         // 换模型时，原来定的强度新模型也有就留着，没有就回到按难易选
@@ -8954,6 +8957,8 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
           agents && h(SetLine, { label: AGENTS_LABEL, hint: '分支和它们派出去的子 Agent 一起算。越多用量涨得越快，也越容易被模型服务限速' },
             h(SetSelect, { label: AGENTS_LABEL, text: agents.now + ' 个', hint: agents.now === agents.usual ? '默认' : '', items: agents.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === agents.usual ? '默认' : '', checked: n === agents.now, onClick: () => { void save({ maxAgents: n }) } })) }),
             agents.short && h('div', { role: 'status', style: { flex: '1 0 100%', fontSize: FS.sub, lineHeight: '18px', color: C.primary } }, agents.short)),
+          kids && h(SetLine, { label: KIDS_LABEL, hint: '你让分支派、又没说几个时才用到，说了几个就派几个。能选到多少跟着上面那个数' },
+            h(SetSelect, { label: KIDS_LABEL, text: kids.now + ' 个', hint: kids.now === kids.usual ? '默认' : '', items: kids.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === kids.usual ? '默认' : '', checked: n === kids.now, onClick: () => { void save({ kidsUnsaid: n }) } })) })),
           typeof data.guess === 'boolean' && h(SetLine, { label: '猜下一句', hint: '答完后在输入框里用灰字猜你接着要说什么，按 Tab 填进去，不理它就当没有。每猜一次多花几百到两千 token' },
             h(Switch, { on: data.guess, label: '猜下一句', onChange: (on) => { void save({ guess: on }) } })),
           error && h('div', { role: 'alert', style: { fontSize: FS.body, lineHeight: '20px', color: C.danger } }, error))

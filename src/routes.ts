@@ -28,6 +28,7 @@ import { canPdf, chartsFor, exportAs, type ExportDoc, type OfficeKit } from './e
 import { OWNER } from './memory-bin.js'
 import { sizesOnly } from './tooling.js'
 import { calledName, notedBy } from './names.js'
+import { toldWhy } from './reviewed.js'
 import type { Setup } from './setup.js'
 import type { Gate } from './confirm-acts.js'
 import { STATUS_LABEL, type AttachedChat, type ConfirmAct, type HostContext, type ThreadProject, type ThreadRecord } from './types.js'
@@ -85,7 +86,7 @@ export interface ThreadView {
   checks?: Array<{ item: string; text: string; ok?: boolean; evidence?: string; unverified?: true }>
   waitingFor?: string[]
   /** 别的分支对它的审查：还在看，或一句结论 */
-  review?: { threadId: string; done: boolean; verdict: string }
+  review?: { threadId: string; done: boolean; verdict: string; /** 交给它改的那几处里，不成立的、没改的、没法验证的各是为什么 */ why?: string[] }
   /** 交给用户看的东西，旧的在前（shown.ts） */
   shown?: ReturnType<ThreadsService['shown']['view']>
   /** 正写着文档：对话最下面那行进度（docs.ts） */
@@ -284,7 +285,7 @@ export function stateFor(service: ThreadsService, sessionId: string): StateView 
           ...viewOf(t, service.budgetOf(t)),
           ...checks.length ? { checks } : {},
           ...waiting.length ? { waitingFor: waiting } : {},
-          ...(() => { const r = t.reviewedBy ? service.threads.get(t.reviewedBy) : undefined; return r ? { review: { threadId: r.id, done: Boolean(r.report), verdict: reviewVerdict(r, t) } } : {} })(),
+          ...(() => { const r = t.reviewedBy ? service.threads.get(t.reviewedBy) : undefined; return r ? { review: { threadId: r.id, done: Boolean(r.report), verdict: reviewVerdict(r, t), ...(why => why.length ? { why } : {})(t.reviewFixes?.by === r.id && r.reviewResult?.handed === 'sent' ? toldWhy(t) : []) } } : {} })(),
           ...project.paused && t.confirms?.length ? { confirmHeld: true as const } : {},
           running: service.liveAgent(t)?.status === 'running',
           // 它是被问话、被回答叫起来说话的：右栏那一行照实写，不是又开工了

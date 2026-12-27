@@ -361,10 +361,10 @@ function namesOnly(clauses: readonly Clause[], names: readonly string[], others:
 // 一句话要有“派 / 用 / 开 / 分给”这样的动作、说的是子 Agent、后面接着要做的事或者到此为止；前面不能有反对、有条件、说的是别人。
 // 分三种：明白地说了的，当场算；客气地问的（能不能、是否可以、……吗），由插件弹卡片让他点头（wish，见 kid-permit.ts）；只是打听、说这个功能的，都不算。
 
-/** 他要派、又没说几个时，最多派几个：少了他再说一句就行，多了花的是他的钱。 */
+/** 他要派、又没说几个时，最多派几个：少了他再说一句就行，多了花的是他的钱。这是没改过时的数，每个项目能自己定（kid-permit.ts 的 unsaidOf）。 */
 export const KIDS_UNSAID = 3
-/** 他让派几个。named：这个数是他说的；不是，就是上面那个默认的数。wish：是客气地问的，要他点头才算。 */
-export interface KidsAsk { count: number; named: boolean; wish?: true }
+/** 他让派几个。named：他说了数；没说的没有 count，最多几个是项目里定的，这里不管。wish：是客气地问的，要他点头才算。 */
+export interface KidsAsk { count?: number; named: boolean; wish?: true }
 /**
  * 这个分支叫什么、别的分支叫什么。relayed：话是在中控说的、转给了这个分支。only 是只转给了它，说的就是它，不用点名；
  * shared 是同一句话转给了几个分支：那里说的“派 5 个 agent”多半就是开五个分支，要点了名、或者说了“每个分支”才算。没有 relayed 的是在这个分支自己的对话里说的。
@@ -511,9 +511,9 @@ function kidsHit(bodies: readonly string[], i: number, before: '' | 'topic' | 'a
 function kidsTotal(ask: KidsAsk | undefined, { head, groups: g, each, extra }: KidsHit): KidsAsk | undefined {
   const said = g.n ? Math.max(numberOf(g.n), g.m ? numberOf(g.m) : 0) : g.one ? 1 : undefined
   const perItem = each || /每(?!次|一?个分支)/.test(head) || (said === 1 && /一(?:个|项|条|块|份|处|步|类|种|页|张|章|段|篇).{0,8}$/.test(head))
-  if (said === undefined || perItem) return ask ?? { count: KIDS_UNSAID, named: false }
+  if (said === undefined || perItem) return ask ?? { named: false }
   if (said === 0) return ask
-  if (!ask?.named || CORRECTS.test(head)) return { count: said, named: true }
+  if (ask?.count === undefined || CORRECTS.test(head)) return { count: said, named: true }
   return extra ? ask : { count: /再|另|额外|还/.test(head) ? ask.count + said : Math.max(ask.count, said), named: true }
 }
 

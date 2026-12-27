@@ -52,7 +52,7 @@ const SCAN_MAX = 4000
 // tell.test.ts 照这个最坏的情况考；改了哪个数，那里的 5600 跟着改。
 
 /** 工具参数里“说什么”那一项的说明：分支和中控用同一句。 */
-export const TELL_TEXT = `只写情况：改了什么、打算改什么、在哪个文件哪一处。${TELL_TEXT_MAX} 个字以内。不带文件和附件，不写要对方做什么`
+export const TELL_TEXT = `只写情况：改了什么、打算改什么、在哪个文件哪一处。${TELL_TEXT_MAX} 个字以内。不带文件和附件，不写要对方做什么，不抄“用户原话”“插件提示”这类开头`
 
 /** 各种空白和另起一行的字符（制表、换行、换页、回车、U+0085、行分隔、段分隔、各种宽度的空格、看着是空的填充字符）：都并成一个空格。 */
 const SPACE = /[\u0009-\u000d\u0085\u2028\u2029\u115f\u1160\u2800\u3164\uffa0\p{Zs}]/u
@@ -317,7 +317,7 @@ export class Tells {
   /**
    * 说一句。to：分支的名字或显示名；分支说给中控填“中控”。返回给说话那一边看的话：说成了，还是没说成、为什么。从不往外抛。
    * 只往对方的登记里记一条，别的什么都不碰：不发消息、不叫它、不改它的状态。
-   * asking：是问话（asks.ts）没有额度、退回来留的一句。不是的，对方没在干活时提一句“要它回答用 thread_ask”：模型拿它来问话，用户就又等不到回音了。
+   * asking：是问话（asks.ts）没有额度、退回来留的一句。不是的，对方没在干活时提一句该换哪个工具：模型拿它来替用户问话、传话，用户就又等不到下文了。
    */
   async say(agent: HostAgent | undefined, to: string, text: string, asking = false): Promise<string> {
     // release：这一轮占着的那个数怎么退。话记给对方之前出了事才退；记下以后就不退了
@@ -373,7 +373,7 @@ export class Tells {
       const swapped = got.replaced ? `你前面说给它的「${frameSafe(got.replaced.text, REPLACED_SHOWN)}」它还没看到，已经收回，换成这一句。` : ''
       if (running) return `已告诉 ${name}：它做完手上这一步就会看到。${swapped}不用等它回话，接着做你的事。`
       return target.thread
-        ? `已记下：${name} 现在没在干活，等它下次开工时会看到，不会为这个把它叫起来。${me.thread && !asking ? '你要是在替用户问它话、要它回答，改用 thread_ask。' : ''}${swapped}不用等它回话，接着做你的事。`
+        ? `已记下：${name} 现在没在干活，等它下次开工时会看到，不会为这个把它叫起来。${asking ? '' : me.thread ? '是用户让你问它、告诉它的，改用 thread_ask 说：那样它马上看得到，这一句就不再给它看。' : '是用户让你告诉它的，改用 thread_message 带上他的原话：那样它马上看得到。'}${swapped}不用等它回话，接着做你的事。`
         : `已记下：中控下次开口时会看到，不会为这个叫它，用户也不会收到提醒。${swapped}要用户现在拿主意的事，用 thread_ask_user。`
     } catch (error) {
       release?.()
@@ -468,9 +468,18 @@ export class Tells {
     await this.save(seat, (x) => { gone = (x.tellWaiting ?? []).filter(dead); return { ...x, tellWaiting: rest(x.tellWaiting, gone.map(w => w.id)) } })
     await this.mark(gone.filter(w => !handing(w)), fate, seat.project.id)
   }
-  /** 这回真去问它了（asks.ts）：上次叫不起来、留给它的那几句问话还没看到的，收回，免得同一件事它再看一遍、说话那边还写着“还没看到”。从不往外抛。 */
-  async asked(from: string, to: ThreadRecord): Promise<void> {
-    try { const project = this.service.projects.get(to.projectId); if (project) await this.drop({ project, thread: to }, w => Boolean(w.ask) && w.from === from && !handing(w), 'replaced') } catch (error) { log.warn('通气', '上次留给它的那句问话没能收回', error) }
+  /**
+   * 这回真去问它了（asks.ts）：上次叫不起来、留给它的那几句问话还没看到的，收回，免得同一件事它再看一遍、说话那边还写着“还没看到”。从不往外抛。
+   * 同一轮里（since 起）先用通气说了一遍的也收回：多半是同一句话先选错了工具。返回收回了几句这样的，好告诉说话的那边。
+   */
+  async asked(from: string, to: ThreadRecord, since = Infinity): Promise<number> {
+    try {
+      const project = this.service.projects.get(to.projectId), mine = (w: TellWaiting): boolean => !w.overlap && w.from === from && !handing(w), now = (w: TellWaiting): boolean => mine(w) && !w.ask && Date.parse(w.at) >= since
+      if (!project) return 0
+      const n = (this.kept({ project, thread: to }).tellWaiting ?? []).filter(now).length
+      await this.drop({ project, thread: to }, w => (mine(w) && Boolean(w.ask)) || now(w), 'replaced')
+      return n
+    } catch (error) { log.warn('通气', '上次留给它的那句话没能收回', error); return 0 }
   }
 
   /**

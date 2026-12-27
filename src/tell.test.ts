@@ -138,7 +138,7 @@ describe('谁能告诉谁', () => {
 
   it('没在干活的对象：照实说它下次开工才看到，不叫它', async () => {
     const x = await rig({ b: { status: 'packaged' } }); delete x.agents.sb
-    expect(await x.A.say('导出', '我也要改 src/export/csv.ts 的表头')).toBe('已记下：「导出」（branch-2） 现在没在干活，等它下次开工时会看到，不会为这个把它叫起来。你要是在替用户问它话、要它回答，改用 thread_ask。不用等它回话，接着做你的事。')
+    expect(await x.A.say('导出', '我也要改 src/export/csv.ts 的表头')).toBe('已记下：「导出」（branch-2） 现在没在干活，等它下次开工时会看到，不会为这个把它叫起来。是用户让你问它、告诉它的，改用 thread_ask 说：那样它马上看得到，这一句就不再给它看。不用等它回话，接着做你的事。')
     expect(x.sent).toEqual([]); expect(x.woken()).toBe(0)
   })
 
@@ -471,7 +471,7 @@ describe('上限', () => {
     x.A.begin()
     for (let n = 1; n <= TELL_PAIR_WAITING; n++) expect(await x.A.say('branch-2', '第 ' + n + ' 句')).toMatch(/^已/)
     expect(await x.C.say('branch-2', '文档那边的')).toMatch(/^已/)
-    expect(await x.A.say('branch-2', '还有一句')).toBe('已记下：「导出」（branch-2） 现在没在干活，等它下次开工时会看到，不会为这个把它叫起来。你要是在替用户问它话、要它回答，改用 thread_ask。你前面说给它的「第 1 句」它还没看到，已经收回，换成这一句。不用等它回话，接着做你的事。')
+    expect(await x.A.say('branch-2', '还有一句')).toBe('已记下：「导出」（branch-2） 现在没在干活，等它下次开工时会看到，不会为这个把它叫起来。是用户让你问它、告诉它的，改用 thread_ask 说：那样它马上看得到，这一句就不再给它看。你前面说给它的「第 1 句」它还没看到，已经收回，换成这一句。不用等它回话，接着做你的事。')
     expect(x.waiting('b').map(w => w.text)).toEqual(['第 2 句', '文档那边的', '还有一句']) // 只收自己的，别人说的不动
     expect(states(x, 'sa')).toEqual(['第 1 句 replaced', '第 2 句 waiting', '还有一句 waiting'])
     expect(await x.A.say('branch-3', '说给别人的')).toMatch(/^没说：这一轮你已经说了/) // 换上去的那一句也占数

@@ -1,10 +1,12 @@
 /**
- * 「项目设置」窗口（左栏项目那一行的「…」菜单里）：图标和它的颜色、中控的思考强度、分支默认模型、同时最多几个 Agent 在干活、猜不猜他下一句、每个分支的预算上限。
+ * 「项目设置」窗口（左栏项目那一行的「…」菜单里）：图标和它的颜色、中控的思考强度、分支默认模型、同时最多几个 Agent 在干活、没说派几个子 Agent 时最多派几个、猜不猜他下一句、每个分支的预算上限。
  * 只有用户本人在界面上点才会走到这里（routes.ts 的 project-settings），没有给模型用的工具能改这几样。
  * 项目名和项目指令也在那个窗口里，但各有原来的接口，和别处改是同一份，不在这里再存一遍。
  */
 import { BUDGET_CHOICES } from './budget.js'
 import { CAP_CHOICES, CAP_DEFAULT, capOf, shortOf } from './capacity.js'
+import { KIDS_UNSAID } from './consent.js'
+import { unsaidChoices, unsaidOf } from './kid-permit.js'
 import { coordinatorEffort, lowestEffort, thinkingEfforts, type ModelGroup } from './orchestrate.js'
 import { UserFacingError, type ThreadsService } from './service.js'
 import type { ThreadProject } from './types.js'
@@ -25,6 +27,8 @@ export interface ProjectSettingsView {
   branchModel: NonNullable<ThreadProject['branchModel']> | null
   /** 同时最多几个 Agent 在干活：现在是几、没选过时是几、能选哪几档；short 是 DSH 给不了这么多时要写明的一句，给得了是空的 */
   agents: { now: number; usual: number; choices: readonly number[]; short: string }
+  /** 让分支派子 Agent、又没说几个时最多派几个：现在是几、没选过时是几、能选哪几档 */
+  kids: { now: number; usual: number; choices: readonly number[] }
   /** 输入框里猜不猜他下一句（suggest.ts），没关过就是开着 */
   guess: boolean
   /** 这台电脑上现在能用的模型；读不到时是空的 */
@@ -51,13 +55,14 @@ export async function projectSettings(service: ThreadsService, id: string): Prom
     },
     branchModel: project.branchModel ?? null,
     agents: { now: capOf(project), usual: CAP_DEFAULT, choices: CAP_CHOICES, short: shortOf(service.hostLimit.limits(project)) },
+    kids: { now: unsaidOf(project), usual: KIDS_UNSAID, choices: unsaidChoices(project) },
     guess: !project.noGuess,
     groups,
   }
 }
 
 /** 改其中几样；没提到的不动。先全部核对完再存，有一样不对就什么都不改。 */
-export async function saveProjectSettings(service: ThreadsService, id: string, b: { icon?: unknown; iconColor?: unknown; coordinatorEffort?: unknown; branchModel?: unknown; maxAgents?: unknown; guess?: unknown; budget?: unknown; confirmed?: unknown }): Promise<void> {
+export async function saveProjectSettings(service: ThreadsService, id: string, b: { icon?: unknown; iconColor?: unknown; coordinatorEffort?: unknown; branchModel?: unknown; maxAgents?: unknown; kidsUnsaid?: unknown; guess?: unknown; budget?: unknown; confirmed?: unknown }): Promise<void> {
   const project = projectOf(service, id), patch: Array<(p: ThreadProject) => void> = []
   if (typeof b.icon === 'string') {
     const icon = b.icon
@@ -89,6 +94,12 @@ export async function saveProjectSettings(service: ThreadsService, id: string, b
     const most = Number(b.maxAgents)
     if (!CAP_CHOICES.includes(most)) throw new UserFacingError('没有这一档数量')
     patch.push((p) => { p.maxAgents = most })
+  }
+  if (b.kidsUnsaid !== undefined) {
+    const most = b.kidsUnsaid as number
+    if (!unsaidChoices(project).includes(most)) throw new UserFacingError('没有这一档数量')
+    // 选的就是默认的：和没选一样，不记
+    patch.push((p) => { if (most === KIDS_UNSAID) delete p.kidsUnsaid; else p.kidsUnsaid = most })
   }
   if (typeof b.guess === 'boolean') {
     const on = b.guess

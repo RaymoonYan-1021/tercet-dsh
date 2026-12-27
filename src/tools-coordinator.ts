@@ -507,7 +507,7 @@ export function registerCoordinatorTools(ctx: HostContext, threads: ThreadsServi
 
   mountTool(ctx, textTool({
     name: 'thread_tell',
-    description: `把一个情况告诉某个分支，只是让它知道：例如另一个分支正在改哪里、用户自己在改哪个文件。一两句说完，一轮最多 ${TELL_PER_TURN} 条。对方还没看到的最多留 ${TELL_PAIR_WAITING} 条，再说新的，就换掉你最早的那条。不是命令，所以不用 quote：分支不会因此被叫起来、重新启用、停下或改任务，它正在干活就在下一步看到，没在干活就等它下次开工时看到，已完成的不收。要分支做事、改任务、停下，只能用 thread_message、thread_stop，带用户的原话。`,
+    description: `把一个情况告诉某个分支，只是让它知道：例如另一个分支正在改哪里、用户自己在改哪个文件。用户亲口让你告诉它的，用 thread_message。一两句说完，一轮最多 ${TELL_PER_TURN} 条。对方还没看到的最多留 ${TELL_PAIR_WAITING} 条，再说新的，就换掉你最早的那条。不是命令，所以不用 quote：分支不会因此被叫起来、重新启用、停下或改任务，它正在干活就在下一步看到，没在干活就等它下次开工时看到，已完成的不收。要分支做事、改任务、停下，只能用 thread_message、thread_stop，带用户的原话。`,
     properties: {
       to: { type: 'string', description: '告诉谁：分支的标题或内部名字' },
       text: { type: 'string', description: TELL_TEXT },

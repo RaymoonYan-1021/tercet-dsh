@@ -143,7 +143,7 @@ describe('让分支派帮手（子 Agent）', () => {
       ['每个文件派一个子 agent', '没说几个'], ['一项一个独立子 Agent', '没说几个'], ['use subagents for this', '没说几个'],
       ['派子 agent 去做，5 个就行', 5], ['派子 agent 做，最多 2 个', 2], ['子 agent 的话，开 3 个就行', 3], ['派几个子 agent 去查，开 4 个并行', 4],
     ])).toEqual([])
-    expect(kidsAsked(clausesOf('派几个子 Agent 去查'))).toEqual({ count: KIDS_UNSAID, named: false })
+    expect(kidsAsked(clausesOf('派几个子 Agent 去查'))).toEqual({ named: false })
   })
   it('一条消息里说了两拨的加起来；同一拨说了两遍的不加；改口的照改口的算', () => {
     expect(wrong([

@@ -21,7 +21,7 @@ export const holdsUnwritten = (t: ThreadRecord): boolean => Boolean(t.package) &
  */
 export const voided = (t: ThreadRecord): ThreadRecord => ({
   ...t, package: undefined, redo: undefined, summary: undefined, checks: undefined, askedFrom: undefined, directPaused: undefined, failure: undefined, stopped: undefined,
-  reviewedBy: undefined, reviewFixRounds: undefined, rewindVoided: new Date().toISOString(), status: 'working', withdrawn: true,
+  reviewedBy: undefined, reviewFixRounds: undefined, reviewFixes: undefined, rewindVoided: new Date().toISOString(), status: 'working', withdrawn: true,
 })
 /** 分支又来交付、可副本里已经什么改动都没有了：那一版作废以后告诉它的话。 */
 export const VOIDED_SAID = '没有要交付的了：你之前交的那一版，改动已经全部撤掉，插件把它作废了，用户那边的“写回到项目”也收走了。不用再交付，用一句话告诉用户就行。'

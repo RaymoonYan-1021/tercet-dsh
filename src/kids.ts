@@ -28,6 +28,8 @@ export interface KidNews {
   agent?: HostAgent
   /** 走的时候：completed 做完了，aborted 被停下，refusal 有一步没放行，error 出错，max-tokens 写不下了 */
   stopReason?: string
+  /** 走的时候：是跟着分支一起停的（stopAll） */
+  withBranch?: true
 }
 
 export class Kids {
@@ -157,12 +159,13 @@ export class Kids {
   attach(): void {
     const tell = (kind: KidNews['kind'], info: { id?: unknown; parentSessionId?: unknown; stopReason?: unknown } | undefined) => {
       const kidId = String(info?.id ?? ''), agent = kind === 'started' ? this.ctx.agents.get(kidId) : this.seen.get(kidId)
-      this.seen.delete(kidId); this.vanished.delete(kidId); this.stopping.delete(kidId)
+      const told = this.stopping.delete(kidId)
+      this.seen.delete(kidId); this.vanished.delete(kidId)
       const branch = this.branchBySession(String(info?.parentSessionId ?? ''))
       if (!branch) return
       if (kind === 'started' && agent) this.seen.set(kidId, agent)
       if (kind === 'settled' && agent && wroteFiles(agent)) this.writers.add(kidId)
-      const news: KidNews = { kind, branchId: branch.id, kidId, ...agent ? { agent } : {}, ...typeof info?.stopReason === 'string' ? { stopReason: info.stopReason } : {} }
+      const news: KidNews = { kind, branchId: branch.id, kidId, ...agent ? { agent } : {}, ...typeof info?.stopReason === 'string' ? { stopReason: info.stopReason } : {}, ...kind === 'settled' && told ? { withBranch: true } : {} }
       log.info('帮手', `${branch.name} 的一个帮手${kind === 'started' ? '开始了' : '走了'}`, { 会话: kidId, ...news.stopReason ? { 怎么走的: news.stopReason } : {} })
       // 各听各的：一个出错不挡别的，也不能抛出去（没人接的失败会让整个 DSH 退出）
       for (const listener of this.listeners) void (async () => { await listener(news) })().catch(error => log.error('帮手', '有帮手来去，要知道的一块没处理成', error, { 会话: kidId }))

@@ -32,10 +32,17 @@ const SAY_IT = '（插件提示，不是用户说的）他这句里说到派子 
 /** 没能把这一轮停在卡片那里（DSH 的接口变了）：请它自己停。 */
 const HOLD = '（插件提示，不是用户说的）派帮手的事插件正在问用户，卡片已经在他那里。这一轮先什么都不做，说一句等他定，就结束。'
 
+/** 没说派几个时，「项目设置」里能选的几档。加一档只改这里。 */
+const UNSAID_CHOICES: readonly number[] = [1, 2, 3, 5, 8, 12, 16]
+/** 这个项目现在能选到几：分支自己也占一个位置，比同时干活的上限至少少一个。 */
+export const unsaidChoices = (project: Pick<ThreadProject, 'maxAgents'>): number[] => UNSAID_CHOICES.filter(n => n < capOf(project))
+/** 他让派、又没说几个时，这个项目最多派几个：他选的，没选过就是 3。上限后来调低、放不下他选的那个了，用放得下的最大一档；选的那个数还留着，上限调回去又是它。 */
+export const unsaidOf = (project: Pick<ThreadProject, 'maxAgents' | 'kidsUnsaid'>): number => unsaidChoices(project).filter(n => n <= (project.kidsUnsaid ?? KIDS_UNSAID)).at(-1) ?? KIDS_UNSAID
+
 type Event = { type: string; time?: number; data?: any }
 type Message = { id?: string; content?: Array<{ type?: string; text?: string }>; source?: { kind?: string; rpcId?: string } }
-/** 他说过的、管着派不派的那一句。from：在对话记录里的位置，派了几个从这里数起；at、time：从哪一刻起算数（他点头的那种，是点头的时候）。 */
-interface Word { id: string; ask: KidsAsk; from: number; at: number; time?: number; said: Said; relayed: boolean; card?: KidCard }
+/** 他说过的、管着派不派的那一句。most：最多几个，他说了的照他说的，没说的照项目里定的。from：在对话记录里的位置，派了几个从这里数起；at、time：从哪一刻起算数（他点头的那种，是点头的时候）。 */
+interface Word { id: string; ask: KidsAsk; most: number; from: number; at: number; time?: number; said: Said; relayed: boolean; card?: KidCard }
 /** 他答了卡片：点的、打字答的。count 是让派几个；没有的是“上限调高了”，要再看放不放得下。 */
 interface Answer { at: number; rpc: string; how: 'click' | 'typed'; count?: number }
 
@@ -68,7 +75,7 @@ export class KidPermit {
    */
   mayDispatch(agent: HostAgent, callId: string): { ok: true } | { ok: false; reason: string } {
     const t = this.service.threadOfSession(agent.id), word = t ? this.word(agent, t) : '不是分支'
-    const count = typeof word === 'string' ? 0 : word.card ? word.card.count ?? 0 : word.ask.wish ? 0 : word.ask.count
+    const count = typeof word === 'string' ? 0 : word.card ? word.card.count ?? 0 : word.ask.wish ? 0 : word.most
     if (typeof word === 'string' || !count) {
       log.info('派帮手', `${t?.name ?? agent.id}：没放行，${typeof word === 'string' ? word : word.card?.count === 0 ? '他选了不派' : '还没等到他点头'}`)
       return { ok: false, reason: NO_KIDS }
@@ -136,8 +143,9 @@ export class KidPermit {
 
     const ask = last?.ask()
     if (!last?.said || !ask) return '他最后说的那句没有让派'
-    const { from, at, id, said, relayed } = last, time = events[at]?.time, card = [...cards].reverse().find(c => c.word === id && c.want === ask.count && (ask.wish || c.over))
-    const word: Word = { id, ask, from, at, said, relayed, ...time === undefined ? {} : { time }, ...card ? { card } : {} }
+    // 没说几个的，每次都照项目现在定的算：派到一半他改了，当场就按新的，已经派出去的不动。摆过卡片的照卡片上写的那个数：他点的是那一个
+    const { from, at, id, said, relayed } = last, time = events[at]?.time, now = ask.count ?? unsaidOf(project ?? {}), card = [...cards].reverse().find(c => c.word === id && (c.want === now || (!ask.named && c.unsaid)) && (ask.wish || c.over))
+    const word: Word = { id, ask, most: card?.want ?? now, from, at, said, relayed, ...time === undefined ? {} : { time }, ...card ? { card } : {} }
     if (t.kidsEndedAt !== undefined && !(time !== undefined && time > t.kidsEndedAt)) return '那件活已经交付了，或者停过了'
     // 他叫停、说不要派了：点出来的、还没读到的、在中控说的都算。在中控说的那句要派，从他说的时候往后看，不等分支读到
     const since = relayed && !card?.count ? said.time : time, coordinator = project && service.ctx.agents.get(project.coordinatorSessionId)
@@ -232,7 +240,7 @@ export class KidPermit {
       if (card?.count !== undefined) return { ...nothing, notes: answers.some(a => a.at === card.at) ? [pluginNote(card.count ? GO(card.count) : SELF, card.count ? `可以派 ${card.count} 个帮手` : '不派帮手')] : [] }
 
       // 还没问过的，和答了“上限调高了”的（answer 有、count 没有）：现在放得下几个
-      const room = service.dispatch.room(project), want = word.ask.named ? word.ask.count : Math.min(KIDS_UNSAID, room || KIDS_UNSAID), over = want > room, again = Boolean(card?.answer), fresh = word.relayed ? word.from >= service.agentEvents(agent).length : messages.some(m => m.source?.rpcId === word.said.rpc)
+      const room = service.dispatch.room(project), want = word.ask.named ? word.most : Math.min(word.most, room || word.most), over = want > room, again = Boolean(card?.answer), fresh = word.relayed ? word.from >= service.agentEvents(agent).length : messages.some(m => m.source?.rpcId === word.said.rpc)
       if (again && !over) {
         t = await service.updateThread(t.id, cur => ({ ...cur, kidCards: cur.kidCards?.map(c => c.at === card!.at ? { ...c, count: want } : c) }))
         return { ...nothing, notes: [pluginNote(GO(want), `可以派 ${want} 个帮手`)] }
@@ -243,7 +251,7 @@ export class KidPermit {
       await service.ask(t.sessionId!, agent.id, [item], true)
       const at = service.threads.get(t.id)?.pendingQuestion?.at
       if (at === undefined) return nothing
-      await service.updateThread(t.id, cur => ({ ...cur, kidCards: [...cur.kidCards ?? [], { at, word: word.id, want: word.ask.count, picks, ...over ? { over: true as const } : {} }].slice(-12) }))
+      await service.updateThread(t.id, cur => ({ ...cur, kidCards: [...cur.kidCards ?? [], { at, word: word.id, want: word.most, picks, ...over ? { over: true as const } : {}, ...word.ask.named ? {} : { unsaid: true as const } }].slice(-12) }))
       log.info('派帮手', `${t.name}：${over ? `要 ${want} 个，放得下 ${room} 个` : `客气地问能不能派 ${want} 个`}，弹卡片问他`)
       if (!busy) return { notes: [], stop: true }
       service.justAsked.delete(agent.id)
@@ -298,6 +306,6 @@ export class KidPermit {
   willAsk(agent: HostAgent, m: Message): boolean {
     const t = this.service.threadOfSession(agent.id), project = t && this.service.projects.get(t.projectId)
     const ask = project && typedHere(m) && !guessedNow(this.service.agentEvents(agent), m, t!) ? kidsAsked(saidBy(m, t!.noted), { names: [t!.name, t!.title || ''], others: this.service.otherNames(t!) }) : undefined
-    return Boolean(ask && (ask.wish || (ask.named && ask.count > this.service.dispatch.room(project!))))
+    return Boolean(ask && (ask.wish || (ask.count ?? 0) > this.service.dispatch.room(project!)))
   }
 }

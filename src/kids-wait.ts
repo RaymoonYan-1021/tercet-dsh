@@ -5,6 +5,7 @@
  * 帮手有哪几个只问 kids.ts，这里只管等，和跟分支怎么说。停在那里等用户办事的（kid-blocked.ts）不占着这一轮，可是没往下做完之前一样不能交付。
  */
 import { waitingIn, waitingText } from './kid-blocked.js'
+import { LEFT_FROM, leftLine, leftOf, recordOf, STATUS_KIDS } from './kid-status.js'
 import type { Kids } from './kids.js'
 import { log } from './log.js'
 import type { HostAgent, ThreadRecord } from './types.js'
@@ -89,7 +90,7 @@ export class KidsWait {
     const waits = waiting.length && (unsaid.length || back || opening) ? `有 ${waiting.length} 个被只有用户能办的事拦住，停在那里等他（${waitingText(waiting)}）。插件会用卡片问他，他答了还是它自己往下做：你不要替它做，不要换路去绕，也不要另派一个。` : ''
     const still = `${NOTE}你派的帮手还有 ${out.length} 个在做（${this.names(out)}）。${waits && '另外' + waits}`
     if (fresh.length) return `${still}交给它们的就归它们：你不要自己也做一遍，也不要提前替它们查、替它们核对。该派还没派的接着派；没交给任何帮手的活才接着做；都没有，就现在结束这一轮，插件等它们都做完，把结果一起给你。`
-    if (out.length) return back || opening || waits ? `${still}做完了结果会自己来：不用查，不要重新派，也不要替它们做。没有别的活就直接结束这一轮。` : ''
+    if (out.length) return back || opening || waits ? `${still}做完了结果会自己来：不用查，不要重新派，也不要替它们做。用户刚说的要是改了它们正在做的，用 thread_tell_kids 把他的原话带给它们。没有别的活就直接结束这一轮。` : ''
     if (late) return `${NOTE}上面的结果是用户叫停以后才到的：知道就行，不要接着做，等他说继续。`
     if (waits) return `${NOTE}你派的帮手${waits}${back ? '别的做完了，结果先留着。' : ''}它往下做完之前先不要交付。没交给它们的活、用户刚说的事照常办；没有，就直接结束这一轮。`
     if (!back) return ''
@@ -105,9 +106,11 @@ export class KidsWait {
   callOff(t: ThreadRecord, waiting: readonly string[]): string {
     const out = this.kids.out(t), names = [...waiting, ...out.length ? [this.names(out)] : []].join('、')
     if (!names) return ''
+    // 各自做到哪了，停之前看好；刚好在这一下走完了的不算停在半路，它的结果会来（见 note）
+    const cut = [...waitingIn(t).filter(kid => waiting.includes(kid.name)).map(kid => leftLine(kid.name, '', kid.left)), ...out.flatMap((kid) => { const seen = recordOf(kid); return leftOf(seen).why === 'done' ? [] : [leftLine(this.kids.nameOf(kid), '', leftOf(seen, 'aborted', t.worktreePath))] })]
     for (const kid of out) this.calledOff.add(kid.id)
     this.kids.stopAll(t)
-    return `${NOTE}用户让停下，你派的 ${waiting.length + out.length} 个帮手（${names}）已经一起停了，做到一半的改动还在副本里。他只说了停的，回他一句做到哪了，就结束这一轮，等他说继续；还说了别的，照他说的办。`
+    return `${NOTE}用户让停下，你派的 ${waiting.length + out.length} 个帮手（${names}）已经一起停了，做到一半的改动还在副本里。他只说了停的，回他一句做到哪了，就结束这一轮，等他说继续；还说了别的，照他说的办。${cut.length ? `\n它们各自做到哪了，${LEFT_FROM}：\n${cut.slice(0, STATUS_KIDS).join('\n')}${cut.length > STATUS_KIDS ? `\n- 还有 ${cut.length - STATUS_KIDS} 个没列` : ''}` : ''}`
   }
 
   /** 这个帮手是不是用户打字叫停时一起停下的，它还没来说一声。 */

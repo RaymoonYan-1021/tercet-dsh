@@ -211,6 +211,7 @@ async function start(ctx: HostContext, rawConfig?: Record<string, unknown>): Pro
   // 帮手的结果只交给正在干活的分支；没做完的，分支下次开工时告诉它
   ctx.effect(() => service.kids.onNews(news => service.kidResults.news(news)))
   ctx.effect(() => service.kids.onNews(news => service.kidProgress.news(news)))
+  ctx.effect(() => service.kids.onNews(news => service.kidTell.news(news)))
   // 帮手用的 token 算在它分支的头上；上次退出时还没走的，启动后补上
   ctx.effect(() => service.kids.onNews(news => countKid(service, news)))
   log.mount('使用情况', '接上 DSH 的模型请求（起标题、没压成的压缩用了多少）', () => service.aside.attach())
@@ -242,6 +243,8 @@ async function start(ctx: HostContext, rawConfig?: Record<string, unknown>): Pro
   // 分支一轮快结束、还没交付：插件自己让它接着做一次。DSH 等这里跑完才关这一轮，所以什么都不能抛出去，也不能返回东西；没有这个通知的 DSH 走下面的老路
   log.mount('没交付接着做', '接上 DSH“一轮快结束”的通知', () => ctx.on('agent/turn-stopping', async (payload: { agent?: HostAgent; signal?: AbortSignal } | undefined) => {
     await log.run('没交付接着做', '分支没交付就要停下，让它接着做一次', () => service.onTurnStopping(payload?.agent, payload?.signal))
+    // 帮手要收场了：用户中途改的要求它还没看到的，看完再收（不是帮手的什么都不做）
+    await log.run('带话给帮手', '帮手要收场了，看有没有用户的话它还没看到', () => service.kidTell.stopping(payload?.agent, payload?.signal))
   }))
   // 分支一轮结束：出错的标成出错，没交付就停的说清楚
   ctx.on('agent/status', (payload: { agent?: HostAgent; status?: string }) => {

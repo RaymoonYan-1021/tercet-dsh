@@ -5,6 +5,7 @@
 import { asNote, isQuoted } from './consent.js'
 import { isDone } from './budget.js'
 import { calledName, fullName } from './names.js'
+import { fixItem, sinceReview, toldText } from './reviewed.js'
 import type { PackageChange, ThreadProject, ThreadRecord } from './types.js'
 import { CONFIRM_LABEL, STATUS_LABEL } from './types.js'
 import { dayOf, seen, whole } from './util.js'
@@ -146,13 +147,14 @@ export function readReview(verdict: unknown, findings: unknown): ReviewResult | 
   return { verdict: fix ? 'fix' : 'ok', findings: list }
 }
 
-const findingLine = (f: ReviewFinding, i: number): string => `${i + 1}. ${f.title}。在哪：${f.where}。什么情况下：${f.when}。后果：${f.effect}`
+const findingText = (f: ReviewFinding): string => `${f.title}。在哪：${f.where}。什么情况下：${f.when}。后果：${f.effect}`
+const findingLine = (f: ReviewFinding, i: number): string => `${i + 1}. ${findingText(f)}`
 
-/** 审查查出要改的，交给原来那个分支的话（插件直接发，只发一次）。 */
-export function reviewFixText(fixes: readonly ReviewFinding[]): string {
+/** 审查查出要改的，交给原来那个分支的话（插件直接发，只发一次）。seen：审查看的是哪一版（包名），aged 是它后来又交过新的了；没记下的不说。交付时照这里的编号一处一处交代（fixProblems）。 */
+export function reviewFixText(fixes: readonly ReviewFinding[], seen = '', aged = false): string {
   return [
-    '审查查出这几处，改完重新交付：', ...fixes.map(findingLine),
-    '（这几条是另一个分支看了你的改动后提的，不是用户的原话。逐条核对：确有其事的改掉、验证好，再用 thread_done 交付；核对后不成立的不用改，在 risks 里写明是哪条、为什么。）',
+    '审查查出这几处，改完重新交付：', ...fixes.map((f, i) => `${fixItem(i)}. ${findingText(f)}`),
+    `（这几条是另一个分支看了你的改动后提的，不是用户的原话。${!seen ? '' : aged ? `它看的是你早先交的 ${seen} 那一版，你后来又交过：有的可能已经改好了，行号也会对不上，照说的内容找。` : `它看的是你交的 ${seen} 那一版，行号对不上就照说的内容找。`}逐条核对：确有其事的改掉、验证好；核对后不成立的不用改。再用 thread_done 交付，checks 里每一处都写一条：改了的写看到的证据，不成立的 invalid 填 true、写清为什么。一处都不用改的，也照样交付一次。）`,
   ].join('\n')
 }
 
@@ -174,6 +176,7 @@ export function reviewDetail(r: ReviewResult): string {
  * 都没有就是空的，不叫中控：要改的已经由插件直接交过去了。
  */
 export function reviewBackText(t: ThreadRecord, target: ThreadRecord | undefined): string {
+  const aged = reviewAged(t, target)
   const r = t.reviewResult
   if (!r || r.handed === 'void') return ''
   const ask = r.findings.filter(f => f.kind === 'ask'), left = r.handed === 'sent' ? [] : r.findings.filter(f => f.kind === 'fix')
@@ -185,17 +188,38 @@ export function reviewBackText(t: ThreadRecord, target: ThreadRecord | undefined
       ? `还有 ${left.length} 处要改。前一次审查查出的，已经让它改过一轮，这次没有再自动交给它：告诉用户还剩什么问题，由他决定要不要再改。`
       : `有 ${left.length} 处要改，没能直接交给它（它正等着用户、已经收起来了，或者这次没送到）：告诉用户是什么问题，由他决定。`, ...left.map(findingLine))
   }
+  if (aged) out.push(aged)
   return out.join('\n')
 }
 
-/** 审查的结论，给用户看的一句（原来那个分支底下“审查：…”用）。按条交的照条数说；只交了一段话的，取最后一句。 */
-export function reviewVerdict(reviewer: Pick<ThreadRecord, 'report' | 'reviewResult'>, target: Pick<ThreadRecord, 'package'>): string {
-  const r = reviewer.reviewResult
-  if (!r) return verdictOf(reviewer.report)
+/** 以前开的审查没记看的是哪一版，审查的分支后来自己又看过一遍的也说不准：不能说这一版看过，也不能说没看过。 */
+const UNKEPT = '（没记下看的是哪一版）'
+/**
+ * 审查的结论，给用户看的一句（原来那个分支底下“审查：…”用）。按条交的照条数说；只交了一段话的，取最后一句。
+ * 手上又换了一版的，说的是早先那一版：照实说这一版有几个文件没看过，不再写“可以写回”。还没看完的只说这半句，没有就是空的。
+ */
+export function reviewVerdict(reviewer: Pick<ThreadRecord, 'id' | 'report' | 'reviewResult' | 'reviewed'>, target: Pick<ThreadRecord, 'package' | 'reviewFixes'>): string {
+  const r = reviewer.reviewResult, since = sinceReview(reviewer.reviewed, target.package), old = since && '看的是早先一版', say = (...parts: string[]): string => parts.filter(Boolean).join('，')
+  if (!r) {
+    const said = verdictOf(reviewer.report)
+    return since ? say(old, said && `那时说“${said}”`, since) : said && !reviewer.reviewed ? said + UNKEPT : said
+  }
   const fix = r.findings.filter(f => f.kind === 'fix').length, ask = r.findings.length - fix
-  // 交过去以后它又交了新的一版：不能还写着“改完再写回”
-  const redone = r.handed === 'sent' && Boolean(r.pkg && target.package && r.pkg !== target.package.name)
-  return [fix ? redone ? `查出的 ${fix} 处已经让它改过一轮` : '改完再写回' : '', ask ? `有 ${ask} 处要你拿主意` : ''].filter(Boolean).join('，') || '可以写回'
+  const own = r.handed === 'sent' && target.reviewFixes?.by === reviewer.id, told = own ? toldText(target) : '', asks = ask ? `有 ${ask} 处要你拿主意` : ''
+  if (told) return say(told, asks, since)
+  // 以前交过去的没有编号、没有交代：它又交了新的一版，不能还写着“改完再写回”
+  const redone = !own && r.handed === 'sent' && Boolean(r.pkg && target.package && r.pkg !== target.package.name)
+  return say(old, fix ? redone ? `查出的 ${fix} 处已经让它改过一轮` : since ? `查出 ${fix} 处要改` : '改完再写回' : '', asks, since) || '可以写回' + (reviewer.reviewed ? '' : UNKEPT)
+}
+
+/** 审查的结论还算不算数，说给中控听：说的不是现在手上这一版时，照实写明它该怎么跟用户说。没有要说的是空的。 */
+export function reviewAged(reviewer: ThreadRecord, target: ThreadRecord | undefined): string {
+  if (!target) return ''
+  if (reviewer.report && target.rewindVoided && reviewer.createdAt <= target.rewindVoided) return '它审查的那一版已经收回，这份结论不算数了'
+  if (reviewer.report && target.reviewedBy && target.reviewedBy !== reviewer.id) return '后来又请人审查过，以后来那一次的为准'
+  const since = sinceReview(reviewer.reviewed, target.package), called = calledName(target)
+  if (since) return `它看的是早先一版，${called}后来又交了新的，${since}：照实告诉用户，不要说成审过了；要不要再审由他定`
+  return reviewer.report && !reviewer.reviewed && target.package ? `没记下它看的是哪一版：不要跟用户说${called}现在这一版审过了` : ''
 }
 
 // ---------- 任务书 ----------
@@ -344,8 +368,8 @@ export function rulesNote(instructions: string | undefined): string {
   return total > RULE_LIMIT ? `一共 ${total} 条规矩，分支都会看到，但交付时只逐条核对前 ${RULE_LIMIT} 条。把最要紧的放前面。` : ''
 }
 
-/** unverified：做了，但在副本里没法验证。不算做到（ok 一定是 false），也不挡交付，照实记下来给用户看。 */
-export interface CheckItem { item: string; ok: boolean; evidence: string; unverified?: true }
+/** unverified：做了，但在副本里没法验证。不算做到（ok 一定是 false），也不挡交付，照实记下来给用户看。invalid：审查查出的那一处核对过、不成立，只有「审查N」能填。 */
+export interface CheckItem { item: string; ok: boolean; evidence: string; unverified?: true; invalid?: true }
 
 /** 交付时必须逐条回答的东西：任务书里的验收，加项目指令里的每一条。 */
 export function expectedChecks(t: Pick<ThreadRecord, 'brief' | 'kind'>, project: Pick<ThreadProject, 'instructions'>): Array<{ item: string; text: string }> {
@@ -357,8 +381,9 @@ export function expectedChecks(t: Pick<ThreadRecord, 'brief' | 'kind'>, project:
 
 /** 模型填的核对表：形状不对的丢掉。 */
 export function readChecks(value: unknown): CheckItem[] {
-  return Array.isArray(value) ? value.flatMap((v) => {
+  return Array.isArray(value) ? value.flatMap((v): CheckItem[] => {
     const item = typeof v?.item === 'string' ? v.item.replace(/\s+/g, '').replace(/[.。：:].*$/, '') : ''
+    if (v?.invalid === true && /^审查\d+$/.test(item)) return [{ item, ok: false, evidence: typeof v.evidence === 'string' ? v.evidence.trim().slice(0, 500) : '', invalid: true as const }]
     return item ? [{ item, ok: v.ok === true && v.unverified !== true, evidence: typeof v.evidence === 'string' ? v.evidence.trim().slice(0, 500) : '', ...v.unverified === true ? { unverified: true as const } : {} }] : []
   }) : []
 }
@@ -386,6 +411,15 @@ export function checkProblems(expected: ReadonlyArray<{ item: string; text: stri
     if (c.ok && emptyWords(c.evidence)) out.push(`${e.item} 没有证据：写你实际看到了什么（跑了什么命令、结果是什么、在哪个文件哪一处）`)
   }
   return out
+}
+
+/** 审查交给它改的那几处（只在交付时问），哪里没交代清楚；空数组 = 过关。不成立的、没改的都放行，只要写清为什么：审查说的不是命令。 */
+export function fixProblems(asked: readonly ReviewFinding[], given: readonly CheckItem[]): string[] {
+  return asked.flatMap((f, i) => {
+    const item = fixItem(i), c = given.find(g => g.item === item)
+    if (!c) return [`${item} 没有交代：${findingText(f)}。改了就写看到的证据；核对过不成立的 invalid 填 true、写清为什么，不用照改`]
+    return emptyWords(c.evidence) ? [c.ok ? `${item} 没有证据：写你实际看到了什么` : `${item} 没说为什么：写清为什么${c.invalid ? '不成立' : c.unverified ? '在副本里验证不了' : '没改'}`] : []
+  })
 }
 
 // ---------- 交付前最后跑的那条命令 ----------
@@ -528,6 +562,10 @@ export function boardText(threads: readonly ThreadRecord[], running: (t: ThreadR
     if (t.checks?.length) parts.push(checksLine(t.checks))
     if (t.report) parts.push('它交过的结论（之后又聊过的，用 thread_read 看）：' + t.report.slice(0, 1500))
     if (t.reviewResult) parts.push('审查结果：' + reviewLine(t.reviewResult))
+    // 审查之后的事（改了几处、手上又换了一版）写在审查的那一行；它收起来了的，写在被审的那一行
+    const of = t.reviewOf ? threads.find(x => x.id === t.reviewOf) : undefined, by = t.reviewedBy ? threads.find(x => x.id === t.reviewedBy) : undefined
+    if (of) parts.push(...[of.reviewFixes?.by === t.id ? toldText(of) : '', reviewAged(t, of)].filter(Boolean))
+    else if (by && !open.includes(by)) parts.push(...[t.reviewFixes?.by === by.id ? toldText(t) : '', reviewAged(by, t)].filter(Boolean).map(x => '审查它的那一次：' + x))
     if (t.summary?.changes) parts.push('做了：' + t.summary.changes.slice(0, 200), ...t.summary.risks && !/^无[。.]?$/.test(t.summary.risks) ? ['风险：' + t.summary.risks.slice(0, 160)] : [])
     lines.push(parts.join('；'))
   }
@@ -715,14 +753,14 @@ export const SCOPES_NEEDED = '要改文件的任务，得先说清它会改到�
 
 // ---------- 分支回报 ----------
 
-/** 分支告一段落时自动告诉中控的话。 */
-export function reportBackText(t: ThreadRecord, kind: string): string {
-  const name = fullName(t)
-  const done = t.checks?.length ? '，' + checksLine(t.checks) : ''
+/** 分支告一段落时自动告诉中控的话。target：它是来审查别人的，被审的是哪个。 */
+export function reportBackText(t: ThreadRecord, kind: string, target?: ThreadRecord): string {
+  const name = fullName(t), told = toldText(t), aged = reviewAged(t, target)
+  const done = (t.checks?.length ? '，' + checksLine(t.checks) : '') + (told ? '，审查' + told : '')
   switch (kind) {
     case 'packaged': return `${name} 做完了，${countChanges(t.package?.changes ?? [])}${done}，等用户看过改动后写回。${t.summary?.changes ? '它说做了：' + t.summary.changes.slice(0, 300) : ''}${t.summary?.risks ? '。风险：' + t.summary.risks.slice(0, 300) : ''}`
     case 'written-back': return `${name} 做完了，已经按用户的授权直接写进项目${done}。${t.summary?.changes ? '它说做了：' + t.summary.changes.slice(0, 300) : ''}`
-    case 'reported': return `${name} 查完了。结论：${(t.report ?? '').slice(0, 1500)}${t.reviewResult ? '\n审查结果：' + reviewDetail(t.reviewResult) : ''}`
+    case 'reported': return `${name} 查完了。结论：${(t.report ?? '').slice(0, 1500)}${t.reviewResult ? '\n审查结果：' + reviewDetail(t.reviewResult) : ''}${aged && '\n' + aged}`
     case 'cards': return `${name} 做完了，东西在给用户看的卡片里：${(t.shown ?? []).filter(x => x.kind !== 'url').slice(-5).map(x => `「${x.title}」`).join('')}。没有要写回项目的。`
     // 等用户的里面只有这一种会来说：分支自己问用户的问题，不叫醒中控
     case 'question': return `${name} 做完了，但要从项目里删除文件，在等用户到右栏那个分支里确认。`

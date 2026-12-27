@@ -938,6 +938,9 @@ describe('client.js', () => {
     for (const w of ['>出错了<', '1 分钟后自己再试（第 1 次，共 3 次）', '>接着做<']) expect(again).toContain(w)
     const warn = show(thread('warn', 'packaged', { package: { ...pkg, outOfScope: ['b.txt', 'c.txt'] }, review: { done: true, verdict: '改完再写回' } }))
     expect(warn).toContain('有 2 个文件在说好的目录外面；审查：改完再写回'); expect(warn).not.toContain('b.txt')
+    const told = show(thread('told', 'packaged', { package: pkg, review: { done: true, verdict: '查出的 2 处改了 1 处，1 处它认为不成立', why: ['“空列表会白屏”核对过，它认为不成立：前面已经判断过'] } }))
+    expect(told).toMatch(/title="[^"]*前面已经判断过"/); expect(told).toContain('>审查：查出的 2 处改了 1 处，1 处它认为不成立<'); expect(told.replace(/title="[^"]*"/g, '')).not.toContain('前面已经判断过')
+    expect(show(thread('late', 'packaged', { package: pkg, review: { done: false, verdict: '看的是早先一版，这一版有 1 个文件没看过' } }))).toContain('>另一个分支正在审查，看的是早先一版，这一版有 1 个文件没看过<')
     // 没法验证的验收：写回之前照实说有几条，不当成都做到了；写回以后就不提了
     const unsure = [{ item: '验收1', text: '手机上会震动', ok: false, unverified: true, evidence: '要真机' }, { item: '验收2', text: '有按钮', ok: true, evidence: '看过' }]
     expect(show(thread('unsure', 'packaged', { package: pkg, checks: unsure }))).toContain('>有 1 条没法验证<')

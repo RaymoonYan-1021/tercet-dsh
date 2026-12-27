@@ -41,7 +41,7 @@ async function setup() {
   const now = new Date().toISOString(), base = { projectId: 'p', goal: 'g', writeScopes: [], updatedAt: now, createdAt: now, usedTokens: 0, budgetTokens: 1000, provider: 'p', model: 'm', reasoningEffort: 'high' }
   await h.threads.put('t', { ...base, id: 't', name: 'branch-1', title: '导出', sessionId: 'sb', status: 'working' })
   /** 再放一个来审查 branch-1 的分支。 */
-  const reviewer = (id: string, name: string, session: string) => h.threads.put(id, { ...base, id, name, title: '审查：导出', sessionId: session, status: 'working', kind: 'research', reviewOf: 't' })
+  const reviewer = (id: string, name: string, session: string) => h.threads.put(id, { ...base, id, name, title: '审查：导出', sessionId: session, status: 'working', kind: 'research', reviewOf: 't', reviewed: { pkg: pkg.name, head: pkg.head } })
   const run = async (who: string, name: string, args: Record<string, unknown>) => String(await tools.get(name).execute(args, { agent: agents[who], signal }))
   const done = (risks: string, more: Record<string, unknown> = {}) => run('sb', 'thread_done', { changes: 'c', reason: 'r', verify: 'v', risks, plain: '导出按钮现在能用了', checks: [], ...more })
   const report = (who: string, more: Record<string, unknown>) => run(who, 'thread_report', { report: '看完了', checks: [], ...more })
@@ -128,7 +128,7 @@ describe('审查按条交结果', () => {
       await x.settle()
       expect(x.sent).toHaveLength(1)
       expect(x.sent[0]).toMatchObject({ from: 'coord', to: 'sb' }); expect(x.sent[0].text.startsWith(TASK_PREFIX + '审查查出这几处，改完重新交付：')).toBe(true)
-      for (const w of ['1. 空列表会白屏。在哪：src/list.ts 的 render。什么情况下：列表是空的时候。后果：页面一片白', '2. 导出按钮点两下会导两份', '不是用户的原话']) expect(x.sent[0].text).toContain(w)
+      for (const w of ['审查1. 空列表会白屏。在哪：src/list.ts 的 render。什么情况下：列表是空的时候。后果：页面一片白', '审查2. 导出按钮点两下会导两份', '不是用户的原话']) expect(x.sent[0].text).toContain(w)
       expect(x.t()).toMatchObject({ status, package: pkg, reviewFixRounds: 1 }) // 状态没动：“写回到项目”“撤销写回”都还在
       expect(x.h.threads.get('r')).toMatchObject({ status: 'reported', reviewResult: { verdict: 'fix', handed: 'sent', pkg: 'pkg-1' } })
     }

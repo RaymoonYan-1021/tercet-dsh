@@ -66,6 +66,8 @@ export interface ThreadProject {
   branchModel?: { provider: string; model: string; reasoningEffort?: string }
   /** 同时最多几个 Agent 在干活（分支和它们派出去的子 Agent 一起算）。没有就是没选过，照 8 个算（capacity.ts 的 capOf）；选了 8 也记着，DSH 那边要照着改 */
   maxAgents?: number
+  /** 让分支派子 Agent、又没说几个时最多派几个（kid-permit.ts 的 unsaidOf）。没有就是没选过，照 3 个算；也只有用户在「项目设置」里能改 */
+  kidsUnsaid?: number
   /** 关掉“干活时先马上回一句” */
   noQuick?: boolean
   /** 关掉“猜下一句”（suggest.ts）；没有就是开着 */
@@ -159,9 +161,10 @@ export interface TellLine { at: string; who: string; text: string; out?: true; p
  * 一个分支问另一个分支的一句话（asks.ts）。from 问 to（分支 id），names 是当时右栏的标题；word 是照他哪句话问的（rpcId，或“中控 消息编号”），同一句话同一个分支只问一次。
  * step：sent 问出去了；read 它读到了、还没答；answered 有回答了（answer；bad 是没答成，answer 是原因）、还没送到；told 送到了；failed 作罢了。
  * asked、told：交给被问的、交回来问的那一边，各自最近的那一次。wakes：为它叫起过谁、什么时候。
+ * said：用户那句原话，摆给被问的那边看，它照着才能接着传；by：不是 from 自己问的，是这个分支照同一句话替它往下传的，回答照样送回 from。
  * again：正答着被用户插的话打断过一次，等它停稳了再请它答，只再请这一次；calm：先放着，回答来了也不叫问的那一边（他在那边按了停、叫不起来），等它下次开工一起给。
  */
-export interface TellAsk { id: string; at: string; from: string; to: string; names: { from: string; to: string }; text: string; word: string; step: 'sent' | 'read' | 'answered' | 'told' | 'failed'; answer?: string; bad?: true; asked?: TellHand; told?: TellHand; wakes?: Array<{ at: string; who: 'to' | 'from' }>; again?: true; calm?: true }
+export interface TellAsk { id: string; at: string; from: string; to: string; names: { from: string; to: string; by?: string }; text: string; word: string; said?: string; by?: string; step: 'sent' | 'read' | 'answered' | 'told' | 'failed'; answer?: string; bad?: true; asked?: TellHand; told?: TellHand; wakes?: Array<{ at: string; who: 'to' | 'from' }>; again?: true; calm?: true }
 /** 交出去的一次：是哪条提示（消息编号）、什么时候、第几次。alone：那一轮就是为它叫起来的，是第几轮。 */
 export interface TellHand { note: string; at: string; n: number; alone?: true; turn?: number }
 /** 说出去的一句没读到就没了：lapsed 作废了，replaced 被说话的人自己更新的一句换掉了。 */
@@ -232,11 +235,11 @@ export interface MessageEdit {
 export interface AskRecord { at: number; items: AskItem[]; answers?: string[]; messageId?: string; kids?: true }
 /**
  * 插件替分支问用户“派不派帮手”的一张卡片（kid-permit.ts）。点选项点出来的字平时不算他的命令，只有记在这里的这一张例外，而且只管派几个帮手。
- * at 和 asked 里那一次是同一个；word 是问的他哪句话（消息编号，改过的是原来那条的），want 是那句话要几个；over：要的比放得下的多才问的。
+ * at 和 asked 里那一次是同一个；word 是问的他哪句话（消息编号，改过的是原来那条的），want 是那句话要几个（unsaid：他没说几个，是当时项目里定的那个数）；over：要的比放得下的多才问的。
  * picks 是每个选项点了派几个，没有 count 的是“上限调高了”，再看一次放不放得下。
  * answer 是他答的那条（rpcId），how 是点的还是打字答的，count 是让派几个（0 是不派）；还没答的都没有。
  */
-export interface KidCard { at: number; word: string; want: number; over?: true; picks: Array<{ label: string; count?: number }>; answer?: string; how?: 'click' | 'typed'; count?: number }
+export interface KidCard { at: number; word: string; want: number; unsaid?: true; over?: true; picks: Array<{ label: string; count?: number }>; answer?: string; how?: 'click' | 'typed'; count?: number }
 /** 要用户点了卡片才办的事（confirm-acts.ts）。 */
 export type ConfirmAct = 'delete' | 'direct' | 'budget' | 'writeback' | 'undo' | 'relax' | 'settings' | 'remember'
 /** 看板、清单上怎么说这张卡片。 */
@@ -298,14 +301,27 @@ export interface CopyPrepRecord {
 /**
  * 派出去的一个帮手：id 是它的对话编号，name 是分支认得的名字。result：它做完了，分支却没读到的那份结果；told：已经告诉过分支的那条消息的编号，在分支的对话里看到了才划掉。
  * wait：它被只有用户能办的事拦住，停在那里等他（kid-blocked.ts），叫回来了就没有这一项；waits：这件活里已经这样等过几次。
+ * left：没做完就停了的，做到哪了。
  */
-export interface KidOut { id: string; name: string; result?: string; told?: string; wait?: KidWaiting; waits?: number }
+export interface KidOut { id: string; name: string; result?: string; told?: string; wait?: KidWaiting; waits?: number; left?: KidLeft }
+/**
+ * 一个没做完就停了的帮手做到哪了（kid-status.ts 的 leftOf 照它的对话记录看的）：why 是为什么停的，固定几种里的一种；effort 是干了多久、走了几步，没有这一项就是它的记录没读到；
+ * files 是用写文件的工具写过的，more 是没列出来的还有几个；last 是最后在做什么。
+ */
+export interface KidLeft { why: 'stopped' | 'error' | 'full' | 'refused' | 'waited' | 'quit' | 'done' | 'odd'; effort?: string; files?: string[]; more?: number; last?: string }
+/** 收场时最后跑的那条命令是失败的、还没了结的一个帮手（kid-results.ts）：call 是那次调用的编号，at 是它什么时候收场的；back：为它退回过一次交付。 */
+export interface KidFailed { id: string; name: string; call: string; command: string; code?: number; at: number; back?: true }
 /**
  * 一个帮手在等用户办什么：reason 是固定那几种里的一种；note 是它自己写的一两句；about 是分支派它时写的那几个字；
  * card 是问他的那张卡片（asked 里那一次的 at）；failed：他点过了，它那会儿却没能接着做，卡片要再摆一次（full 是项目里同时干活的满了）；
  * missed：上一次叫它，DSH 说它的对话读不到。紧接着再叫一次还是这样，才当它真的回不来了。
  */
 export interface KidWaiting { reason: string; note: string; about: string; card?: number; failed?: 'full' | 'other'; missed?: true }
+/**
+ * 用户中途改了要求，分支带给一个帮手的一句（kid-tell.ts）。call 是分支哪一次带的；said 是出自他哪条消息，quote 是核对过的原话，whole 是那条消息的全文（quote 就是全文时没有），about 是分支补的；
+ * offered 是跟着哪条插件提示交给它的，read：在它的对话记录里看到了；missed 是哪条提示告诉过分支它没看到。
+ */
+export interface KidWord { call: string; kid: string; name: string; at: number; said: string; quote: string; whole?: string; about?: string; offered?: string; read?: true; missed?: string }
 
 /**
  * 分支交给用户看的一样东西（shown.ts）。kind：file 是一个文件（path 是绝对路径），text 是一份文档（docs.ts；0.2.38 以前是没有文件的长文字，照样当文档打开），url 是分支这一轮最后看的那个网页（插件自己记的，title 只是域名）。
@@ -351,8 +367,12 @@ export interface ThreadRecord {
   pickUp?: import('./pickup.js').PickUp
   /** 派出去、它还没读到结果的帮手（kid-results.ts）。它停下、DSH 退出时帮手跟着没了：下次开工照这个告诉它 */
   kidsOut?: KidOut[]
+  /** 它的帮手里，最后跑的那条命令失败了、还没了结的，一个帮手一条（kid-results.ts）：分支自己跑成了、说清楚了，交付时划掉 */
+  kidsFailed?: KidFailed[]
   /** 正派着的这一批帮手（对话编号）各自做完没有，只给对话下面那几行进度用（kid-progress.ts）；这一批完了就没有这一项 */
   kidsNow?: Record<string, boolean>
+  /** 用户中途改了要求，它带给帮手的那几句（kid-tell.ts）：帮手收了场、说清楚了就划掉 */
+  kidWords?: KidWord[]
   /** 用户在中控说的、插件核对过的原话：这个分支的命令都是从这些话来的 */
   orders?: Array<{ quote: string; messageId: string; at: string; /** 那条消息里他自己的话，整条（service.ts 的 UserOrder） */ whole?: string; /** 转来的时候，这已经不是他最近说的那条了 */ old?: true }>
   /** 用户随任务给的图片和文件（DSH 附件的引用，原样带给分支） */
@@ -396,6 +416,10 @@ export interface ThreadRecord {
   reviewResult?: import('./orchestrate.js').ReviewResult
   /** 审查查出要改的，插件自动交给它改过几轮：只有一轮，之后的审查再查出问题也不自动交 */
   reviewFixRounds?: number
+  /** 审查看的是哪一版，开审查那一刻记下的（记在审查的那个分支上，reviewed.ts） */
+  reviewed?: import('./reviewed.js').ReviewedVersion
+  /** 审查查出、交给它改的那几处，和它交付时的交代（reviewed.ts） */
+  reviewFixes?: import('./reviewed.js').ReviewFixes
   /** 交付前最后跑的那条命令是失败的：call 是那次调用的编号，退回过一次；explained = 后来在风险里说明过，放行了 */
   lastCommandFailed?: { call: string; explained?: true }
   /** 只调查的分支交上来的结论 */
