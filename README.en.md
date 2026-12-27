@@ -28,6 +28,33 @@ A single long chat gets slow and muddled, and separate tasks bleed into each oth
 
 ![Projects on the left, coordinator in the middle, branches on the right](docs/images/overview.jpg)
 
+## One message, several branches
+
+Tell the coordinator everything you want done. You do not have to sort it or put it in order:
+
+> Add dark mode to the home page. The login page throws an error when the phone number is empty, fix that. And find out why the order list keeps getting slower.
+
+**The coordinator splits it up:**
+
+- **One job, one branch.** These three are unrelated, so it opens three and they run at the same time. A small job gets a single branch.
+- **Order where order matters.** Jobs that touch the same lines, or need another job's result, share a branch or wait their turn.
+- **Follow-ups go to the branch already on it.** Say "the dark buttons are too dim" later and it reaches the dark-mode branch instead of opening a new one.
+- **Quick questions are answered on the spot,** without a branch.
+- **Ask to see the plan first** and it lists the branches it would open. Nothing starts until you click.
+
+Prefer to decide yourself? Say "open three branches: new site, login page, launch plan".
+
+**Every branch starts with:**
+
+- **A brief:** the result you want, your own words, what not to touch, and what counts as done.
+- **Its own conversation,** holding only this one job.
+- **Its own git copy,** so branches never collide and never touch your project.
+- **The same rules:** the project's goal, instructions and memory, stated once and followed by all.
+
+**You stay in charge.** Open any branch and talk to it directly: add a requirement, change direction, or stop it. The right column groups branches by what they need from you. When one is done, review the changes and click 「写回到项目」 ("write back to project"); until then nothing lands. If branches changed different parts of the same file, they are merged for you.
+
+<sub>The idea of one conversation coordinating a thread per job is inspired by [Projects in Claude Code](https://code.claude.com/docs/en/claude-projects). Tercet is built separately for DeepSeek Harness and is not affiliated with Anthropic.</sub>
+
 ## Features
 
 - **Review, then write back.** See every changed line. Your files are backed up first, and a write-back can be undone.

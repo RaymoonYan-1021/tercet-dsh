@@ -1,9 +1,11 @@
 // 测试文件是并排跑的（见 vitest.config.ts）：每个文件各用各的临时数据目录，互相碰不着。
 // scripts/test.mjs 给了整轮测试一个临时目录，这里在它下面按进程再分一层；一个进程只分一次。
 // 直接敲 vitest 的没有那个目录，环境变量指着的是这台电脑上真的 DSH 数据：绝不能用，自己另建一个临时的，用完删掉。
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+// 临时目录写成缩写的（RUNNER~1），换成全名：原因见 scripts/test.mjs
+process.env.TEMP = process.env.TMP = realpathSync.native(tmpdir())
 if (!process.env.TERCET_DSH_TEST_OWN) {
   process.env.TERCET_DSH_TEST_OWN = String(process.pid)
   let own

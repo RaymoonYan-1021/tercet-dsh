@@ -265,7 +265,7 @@ describe('拆出来的词和真的 shell 传给程序的一模一样', () => {
       spawnSync(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', driver], { encoding: 'utf8', maxBuffer: 1 << 26 })
       lines.forEach((line, i) => same(recorded(join(scripts, String(i).padStart(4, '0') + `.ps1.${exe}.out`)), line, 'pwsh', `${exe}: ${JSON.stringify(line)}`))
     }
-  })
+  }, 400_000)
   const gitBash = [join(dirname(dirname(String(spawnSync('where.exe', ['git'], { encoding: 'utf8' }).stdout).split(/\r?\n/)[0] || 'x')), 'bin', 'bash.exe'), 'C:\\Program Files\\Git\\bin\\bash.exe'].find(p => existsSync(p))
   it.skipIf(!gitBash)('bash（Git 带的）', () => {
     const lines = [...PICKED.bash, ...TRICKY.bash.filter(worth('bash')), ...random('bash', 25)]

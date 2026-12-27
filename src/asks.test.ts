@@ -415,8 +415,8 @@ describe('叫不了的时候', () => {
   })
 
   it('等它答的时候，他按停让它停下了：不为一句问话再把它叫起来，告诉问的那边；停着、没有他的话排着的，他再让去问，照样答得了，也不接着干那件活', async () => {
-    const x = await rig(); x.B.model = async (_g, self) => { if (self.seen.length === 1) await sleep(80); return { text: '话' + self.seen.length } }; x.B.followup(human('干活')); await sleep(10)
-    x.A.model = play({ calls: [ask('星际穿越', '在吗')] }, { text: '好' }, { text: '它说在。' }); x.A.followup(human('问问它')); await sleep(30); x.B.cancel({ kind: 'user' }); await x.calm(); await x.s.asks.due(); await x.calm()
+    const x = await rig(); x.B.model = async (_g, self) => { if (self.seen.length === 1) await sleep(500); return { text: '话' + self.seen.length } }; x.B.followup(human('干活')); await sleep(10)
+    x.A.model = play({ calls: [ask('星际穿越', '在吗')] }, { text: '好' }, { text: '它说在。' }); x.A.followup(human('问问它')); for (let i = 0; i < 60 && !x.list().length; i++) await sleep(5); await sleep(20); x.B.cancel({ kind: 'user' }); await x.calm(); await x.s.asks.due(); await x.calm()
     expect(x.B.turn).toBe(1); expect(x.A.turn).toBe(2); expect(x.list()[0]).toMatchObject({ step: 'told', bad: true, answer: '用户让它停下了，没有回答。要它答，得用户再说一句' })
     x.A.model = play({ calls: [ask('星际穿越', '做到哪了')] }, { text: '好' }, { text: '它说做了一半。' }); x.A.followup(human('那你再问问它做到哪了')); await x.calm(); expect(x.B.turn).toBe(2); expect(x.list()[1]).toMatchObject({ step: 'told', answer: '话2' })
   })
