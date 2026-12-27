@@ -37,6 +37,7 @@ import { Asks, carrierOf } from './asks.js'
 import { frameSafe, Tells } from './tell.js'
 import { talkKind, wantsNotice } from './notify.js'
 import { isKidNotice, KidResults } from './kid-results.js'
+import { KidFiles } from './kid-files.js'
 import { KidTell } from './kid-tell.js'
 import { Kids } from './kids.js'
 import { KidPermit, relayLine } from './kid-permit.js'
@@ -690,6 +691,8 @@ export class ThreadsService {
   readonly kidResults = new KidResults(this)
   /** 用户中途改了要求，分支把他的原话带给还在做的帮手（kid-tell.ts）。 */
   readonly kidTell = new KidTell(this)
+  /** 几个帮手改到同一个文件：提醒后改的，收尾时告诉分支重点看哪几个（kid-files.ts）。 */
+  readonly kidFiles = new KidFiles(this)
 
   /**
    * 现在能不能动它的副本、它的包和它的状态：它自己正干着，它的帮手还没走干净，或者帮手停着等用户办事（kid-blocked.ts），都不能。
@@ -1496,7 +1499,8 @@ export class ThreadsService {
     // “先放着、晚点”这类话才不算叫停，说停、不要了、取消、算了才不等（consent.ts 的 endsWork）。两种情况只在这一处分
     const stop = said !== undefined && (this.kids.out(t).length ? callsOff(said) : endsWork(said)), dropped = stop ? await this.kidBlocked.drop(t) : []
     const off = stop ? this.kidsWait.callOff(t, dropped) : '', note = off || this.kidsWait.note(this.threads.get(t.id) ?? t, claimed, opening || spoke, answered)
-    return !off && spoke ? withStatus(note, this.kids.out(t), kid => this.kids.nameOf(kid)) : note
+    const files = !off && note ? this.kidFiles.wrap(this.threads.get(t.id) ?? t) : ''
+    return !off && spoke ? withStatus(note, this.kids.out(t), kid => this.kids.nameOf(kid)) : note + (files && '\n' + files)
   }
 
   /**

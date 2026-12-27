@@ -277,6 +277,7 @@ async function start(ctx: HostContext, rawConfig?: Record<string, unknown>): Pro
     if (!quiet) void log.run('产出', '看它交过的文件这一轮改过没有', () => service.outputs.turnOver(agent))
     void log.run('帮手', '划掉分支已经读到结果的帮手', () => service.kidResults.settle(agent))
     void log.run('帮手', '收掉对话下面那几行进度', () => service.kidProgress.settle(agent))
+    void log.run('帮手', '清掉几个帮手各改了哪些文件的账', () => service.kidFiles.settle(agent))
     void log.run('使用情况', '记下这一轮最后一步用了多少', () => service.countUsage(agent))
     // 先结“自己接着做”的账；是 DSH 退出把这一轮掐断的，就不用再看它是交付了还是停在半路
     if (quiet) service.quietOver(branch.id)
@@ -316,6 +317,14 @@ async function start(ctx: HostContext, rawConfig?: Record<string, unknown>): Pro
     let note: unknown
     // 排在后面的把结果拦下了：照失败算
     try { note = service.afterTool(exec, decision?.kind === 'block' ? { isError: true, content: decision.feedback } : result) } catch (error) { log.warn('卡住了', '没能记下这次工具调用的结果', error) }
+    return note ? { ...decision ?? { kind: 'accept' }, additionalContexts: [...Array.isArray(decision?.additionalContexts) ? decision.additionalContexts : [], note] } : decision
+  }))
+  // 几个帮手改到同一个文件（kid-files.ts）：跟着结果说一声。平时什么都不做；出错不能连累工具本身
+  log.mount('帮手改同一个文件', '接上 DSH 的工具调用结果', () => ctx.on('tools/post-execute', async (exec: Parameters<ThreadsService['kidFiles']['after']>[0] & { callId?: string }, result: { isError?: unknown } | undefined, next: () => Promise<{ kind?: string; additionalContexts?: unknown[] } | undefined>) => {
+    const decision = await next()
+    if (decision?.kind === 'block' || String(exec?.callId ?? '').startsWith(TRIAL)) return decision
+    let note: unknown
+    try { note = service.kidFiles.after(exec, result) } catch (error) { log.warn('帮手', '没能看几个帮手是不是改到同一个文件', error) }
     return note ? { ...decision ?? { kind: 'accept' }, additionalContexts: [...Array.isArray(decision?.additionalContexts) ? decision.additionalContexts : [], note] } : decision
   }))
   // 分支自己看了网页：记一张卡片。没做成的、被拦下的不算。出错不能连累工具本身
