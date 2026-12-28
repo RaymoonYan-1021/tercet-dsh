@@ -30,8 +30,19 @@ let tail = ''
 const child = spawn(process.execPath, [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', ...process.argv.slice(2)], { cwd: root, stdio: GITHUB ? ['inherit', 'pipe', 'pipe'] : 'inherit', env: { ...process.env, TEMP, TMP: TEMP, LOCALAPPDATA: join(temp, 'local'), DSH_HOME: join(temp, 'home') } })
 for (const out of [child.stdout, child.stderr]) out?.setEncoding('utf8').on('data', (text) => { process.stdout.write(text); tail = (tail + text).slice(-40_000) })
 const code = await new Promise((done) => { child.on('error', (error) => { console.error(error); done(1) }); child.on('close', (status, signal) => { if (signal) tail += `\n测试进程被强行结束了：${signal}`; done(status ?? 1) }) })
-if (GITHUB && code) {
-  const lines = tail.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(line => line.trim() && !line.startsWith('::') && !/^\s*✓/.test(line)).map(line => line.slice(0, 300)), parts = []
+/**
+ * 题一道没挂，没接住的报错又全是测试工具自己那句“等回音超时”：算过。它给每份考题 60 秒回音，改不了；GitHub 的机器慢，
+ * 一份考题连着跑 git 就可能超过，而那时每道题的结果都已经交上来了。别的没接住的报错（插件漏接的也在里面）照样算没过。
+ */
+function onlyImpatient(text) {
+  const last = (pattern) => [...text.matchAll(pattern)].at(-1), files = last(/^\s*Test Files {2}.*$/gm)?.[0] ?? '', tests = last(/^\s*Tests {2}.*$/gm)?.[0] ?? ''
+  const caught = Number(last(/Vitest caught (\d+) unhandled error/g)?.[1]), own = [...text.matchAll(/^\s*Error: \[vitest-worker\]: Timeout calling "onTaskUpdate"\s*$/gm)].length
+  return caught > 0 && caught === own && / passed/.test(files) && / passed/.test(tests) && !/failed/.test(files + tests)
+}
+const said = tail.replace(/\x1b\[[0-9;]*m/g, ''), passed = !code || GITHUB && onlyImpatient(said)
+if (code && passed) console.log('\n::notice title=题全过了::测试工具等回音超时了一次，不算没过')
+if (!passed && GITHUB) {
+  const lines = said.split(/\r?\n/).filter(line => line.trim() && !line.startsWith('::') && !/^\s*✓/.test(line)).map(line => line.slice(0, 300)), parts = []
   // 从最后一行往前装，一条最多 3000 字节，最多 4 条
   for (let part = [], size = 0; lines.length || part.length;) {
     const line = lines.pop(), bytes = line === undefined ? 0 : Buffer.byteLength(line) + 1
@@ -42,4 +53,4 @@ if (GITHUB && code) {
 }
 // 用完就清：不清的话每跑一次就在系统临时目录留一个文件夹
 remove(temp)
-process.exitCode = code
+process.exitCode = passed ? 0 : code
