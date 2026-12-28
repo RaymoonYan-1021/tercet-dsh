@@ -15,7 +15,7 @@
  */
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, parse } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { splitCommand, type Shell } from './shell.js'
 
@@ -175,6 +175,14 @@ export interface KeySources {
 /** 这个对话的工作文件夹。 */
 export interface Where { cwd: string }
 
+/** 没写盘符、只以一个斜杠开头的：/DSH/data。 */
+const ROOTED = /^[\\/](?![\\/])/
+/**
+ * 一个路径写全了是哪里。没写盘符、以斜杠开头的，DSH 按这个对话的工作文件夹在哪个盘算，不是按 DSH 自己在哪个盘：
+ * 只照后一种看，DSH 在 C 盘、分支和数据都在 D 盘时，/DSH/data/.credentials.yaml 就拦不住。外部装的工具可能按它自己所在的盘算，所以两处都看。
+ */
+export const wholes = (path: string, cwd: string): string[] => ROOTED.test(path) ? [...new Set([resolve(cwd, path), resolve(path)])] : [isAbsolute(path) ? path : resolve(cwd, path)]
+
 /** 命令里换文件夹、拼路径的字样：有这些，光一个名字就看不出是哪个文件夹里的。 */
 const MOVES = /[$%+]|\b(?:cd|chdir|pushd|sl|set-location|push-location|join-path|combine|join|environ|getenv|env)\b/i
 /** 往下一级一级都翻的写法，和把内容读出来、抄走的写法：两样都有，又是从放着那几样的上级文件夹起的，才算。光列名字的不算。 */
@@ -220,7 +228,7 @@ export class Keys {
   private spelled(path: string, cwd: string): string[] {
     const raw = new Set([path, this.expand(path)])
     if (/^file:/i.test(path)) try { raw.add(fileURLToPath(path)) } catch { /* 不是这台电脑上的 */ }
-    return [...new Set([...raw].flatMap(p => [p, plain(p)]).filter(p => p && !p.includes('\0')).map(p => isAbsolute(p) ? p : resolve(cwd, p)))]
+    return [...new Set([...raw].flatMap(p => [p, plain(p)]).filter(p => p && !p.includes('\0')).flatMap(p => wholes(p, cwd)))]
   }
 
   /** 是不是那几样里的一个。touch = 这个工具自己本来就要去碰它，网络路径也可以问。 */
@@ -294,8 +302,8 @@ export class Keys {
   }
 
   /** 工具的 workdir：相对的接在这个对话的工作文件夹后面。 */
-  private start(workdir: string | undefined, cwd: string): string { if ((workdir?.length ?? 0) > MAX_PATH) return cwd; const p = plain(this.expand(workdir ?? '')); return !p ? cwd : isAbsolute(p) ? p : resolve(cwd, p) }
-  private wildcards(token: string, cwd: string): string[] { return [...new Set([token, plain(token)])].map(p => low(isAbsolute(p) ? p.replace(/\//g, '\\') : join(cwd, p))) }
+  private start(workdir: string | undefined, cwd: string): string { if ((workdir?.length ?? 0) > MAX_PATH) return cwd; const p = plain(this.expand(workdir ?? '')); return p ? wholes(p, cwd)[0]! : cwd }
+  private wildcards(token: string, cwd: string): string[] { return [...new Set([token, plain(token)])].flatMap(p => ROOTED.test(p) ? [p, parse(resolve(cwd)).root + p.slice(1)] : [isAbsolute(p) ? p : join(cwd, p)]).map(p => low(p.replace(/\//g, '\\'))) }
 
   /**
    * 这条命令看得出来要碰那几样吗。不是保证：拼出来的路径、写进脚本再跑的、一级一级翻出来的，字里看不见。
@@ -328,7 +336,7 @@ export class Keys {
       // 里面还有认不出的变量：只剩后半截看得见（数据流 ::$DATA 不是变量，plain 已经去掉了）
       if (/[$%]/.test(plain(path))) { if (TELLING.test(name) || (STARS.test(name) && /cred/i.test(name) && couldMatch(name, TOP[0]))) return true; continue }
       if (STARS.test(path)) { later.push(path); continue }
-      const full = isAbsolute(path) && !/^[\\/](?![\\/])/.test(path)
+      const full = isAbsolute(path) && !ROOTED.test(path)
       if (/[\\/.:]/.test(path) || full) {
         if (hit(path, cwd)) return true
         if (over(path, cwd)) above = true

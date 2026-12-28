@@ -333,7 +333,7 @@ export function decideForThread(t: ThreadRecord | undefined, project: ThreadProj
   if (writes) {
     const raw = typeof input.args.file_path === 'string' ? input.args.file_path : ''
     if (!raw) return deny('缺少 file_path')
-    const target = realish(isAbsolute(raw) ? raw : join(input.cwd, raw))
+    const target = realish(isAbsolute(raw) && !/^[\\/](?![\\/])/.test(raw) ? raw : /^[\\/]/.test(raw) ? resolve(input.cwd, raw) : join(input.cwd, raw)) // 没写盘符、以斜杠开头的，DSH 按工作文件夹在哪个盘算
     const root = realish(t.worktreePath)
     if (inside(root, target, win32)) {
       if (inside(join(root, '.git'), target, win32)) return deny('不能写副本里的 .git')

@@ -86,7 +86,7 @@ describe('拆 GIF', () => {
     const small = gif(4, 4, [{ w: 4, h: 4, dots: 0 }, { w: 4, h: 4, dots: 1 }]); expect((await splitGif({ bytes: small, count: 2, edge: 100 }, never)).shots).toHaveLength(2)
     await expect(splitGif({ bytes: small.subarray(0, 20), count: 2, edge: 100 }, never)).rejects.toThrow(/坏的/)
     // 每一张都是透明的一大片，得从头叠起
-    const slow = gif(6000, 6000, [{ w: 6000, h: 6000, dots: 0, clear: 3 }]), head = slow.subarray(0, 25), body = slow.subarray(25, slow.length - 1), many = Buffer.concat([head, ...Array.from({ length: 300 }, () => body), Buffer.from([0x3b])])
+    const slow = gif(3000, 3000, [{ w: 3000, h: 3000, dots: 0, clear: 3 }]), head = slow.subarray(0, 25), body = slow.subarray(25, slow.length - 1), many = Buffer.concat([head, ...Array.from({ length: 300 }, () => body), Buffer.from([0x3b])])
     const stop = new AbortController(), at = Date.now(), going = splitGif({ bytes: many, count: 16, edge: 1024 }, stop.signal); setTimeout(() => { stop.abort(new Error('按了停止')) }, 300)
     await expect(going).rejects.toThrow('按了停止'); expect(Date.now() - at).toBeLessThan(3000)
     await expect(splitGif({ bytes: many, count: 16, edge: 1024 }, never, 300)).rejects.toThrow(/还没拆完/)

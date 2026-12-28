@@ -502,7 +502,7 @@ describe('他按停，一次就停住', () => {
   const notes = (x: Rig, loop: Loop = x.A) => loop.events.filter(e => e.type === 'user/message' && isPluginNote(e.data)).map(e => textOf(e.data)), times = (x: Rig, t: string) => notes(x).join('\n').split(`它回了：「${t}」`).length - 1, three: Reply = { calls: [ask('星际穿越', '一'), ask('第三个', '二'), ask('第四个', '三')] }
   /** 三个都去问了；各隔多久答。A 转述的那一轮闸住 */
   const asked = async (slow: number, waits: [number, number, number]) => {
-    const x = await rig(); slowSend(x, slow); const gate = { open: (): void => undefined }, held = new Promise<void>((r) => { gate.open = r }); for (const [loop, ms, text] of [[x.B, waits[0], '甲的。'], [x.C, waits[1], '乙的。'], [x.D, waits[2], '丙的。']] as const) loop.model = async () => { await sleep(ms); return { text } }
+    const x = await rig(); slowSend(x, slow); const gate = { open: (): void => undefined }, held = new Promise<void>((r) => { gate.open = r }); for (const [loop, ms, text] of [[x.B, waits[0], '甲的。'], [x.C, waits[1], '乙的。'], [x.D, waits[2], '丙的。']] as const) loop.model = async () => { await sleep(ms); while (x.A.turn === 1 && x.A.status !== 'idle') await sleep(5); /* 机器慢时，A 问完那一轮还没收场回答就到了，会跟着手上那一步给它，考的就不是转述那一轮了 */ return { text } }
     let n = 0; x.A.model = async () => { const i = n++; if (!i) return three; if (i === 2) await held; return { text: '说' + i } }; x.A.followup(human('问问甲乙丙')); return { x, gate }
   }
   it('正转述着：一次就停住，叫人那一下回得慢也一样；没给他的先放着，行尾写着；他下次开口一起给，各一次；那以后才到的照样叫它', async () => {

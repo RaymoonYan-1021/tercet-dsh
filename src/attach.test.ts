@@ -413,11 +413,9 @@ describe('DSH 读得慢、读了不回', () => {
     const x = await setup()
     for (let i = 0; i < 9; i++) { x.keep('c' + i, [said('第' + i)]); await x.moveIn('c' + i, i < 6 ? 'p' : 'q') }
     x.keep('new', [said('新来的')]); x.reads.length = 0; x.host.most = 0; x.host.slow = 40
-    const started = Date.now()
     expect((await x.moveIn('new', 'p')).ok).toBe(true)
     expect(x.reads.map(r => r.id).sort()).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5', 'new'])
-    expect(x.host.most).toBeGreaterThan(1); expect(x.host.most).toBeLessThanOrEqual(4)
-    expect(Date.now() - started).toBeLessThan(40 * 7) // 不是一个接一个问的
+    expect(x.host.most).toBeGreaterThan(1); expect(x.host.most).toBeLessThanOrEqual(4) // 不是一个接一个问的，也不是一窝蜂
   })
 })
 

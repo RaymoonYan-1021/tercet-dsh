@@ -11,7 +11,7 @@ import { join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { KeysGate, TRIAL } from './keys-gate.js'
-import { couldMatch, dataFolder, DECOY, Keys } from './keys.js'
+import { couldMatch, dataFolder, DECOY, Keys, wholes } from './keys.js'
 import { log } from './log.js'
 
 const root = mkdtempSync(join(tmpdir(), 'tercet-dsh-keys-')), top = join(root, 'DSH'), home = join(top, 'data'), wt = join(root, 'work', 'wt'), other = join(root, 'Other Folder')
@@ -51,6 +51,12 @@ describe('工具：那几样换什么写法都不给', () => {
     expect(dataFolder({ DSH_HOME: '  ' })).toBe(join(homedir(), '.dsh')); expect(dataFolder({})).toBe(join(homedir(), '.dsh'))
     expect(own.refuses('read', { file_path: '~\\没有这个文件夹-keys\\.credentials.yaml' }, { cwd: wt })).toBe('file')
     expect(own.refuses('read', { file_path: join(homedir(), '没有这个文件夹-keys', '.env') }, { cwd: wt })).toBe('file')
+  })
+  it('没写盘符、以斜杠开头的：照工作文件夹在哪个盘算，DSH 就是这么读的；DSH 自己所在的盘也看', () => {
+    const own = process.cwd().slice(0, 2)
+    for (const p of ['/DSH/data/.env', '\\DSH\\data\\.env']) expect(wholes(p, 'Q:\\work\\wt')).toEqual(['Q:\\DSH\\data\\.env', own + '\\DSH\\data\\.env'])
+    expect(wholes('\\\\host\\share\\a', 'Q:\\w')).toEqual(['\\\\host\\share\\a']); expect(wholes('D:\\a', 'Q:\\w')).toEqual(['D:\\a']); expect(wholes('a\\b', 'Q:\\w')).toEqual(['Q:\\w\\a\\b'])
+    for (const file of KEYS) for (const p of [file.slice(2), file.slice(2).replaceAll('\\', '/')]) { expect([p, use('read', { file_path: p })]).toEqual([p, 'file']); expect([p, run(`Get-Content '${p}'`)]).toEqual([p, 'command']) }
   })
   it('DSH 的设置把那份文件挪了地方的，跟着认', () => {
     const moved = join(other, 'my-keys.yaml'); writeFileSync(moved, 'x')

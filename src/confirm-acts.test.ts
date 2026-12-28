@@ -1,5 +1,5 @@
 /** 2026-12-27 加的五样（加预算、写回和撤销、放宽规矩和放开文件、改项目指令和目标、记成他定的）：每样都是没人点就办不成，点了办的和卡片上写的一字不差，点了不办留得住，重启还在。 */
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import * as budget from './budget.js'
@@ -45,7 +45,8 @@ const CASES: Record<string, Case> = {
 }
 /** 真的写项目那一步换成只记一笔：考的是走没走到。 */
 let wrote: string[] = []
-vi.mock('./routes.js', async (real) => { const all = await real<typeof routes>(); return { ...all, runWriteback: async (s: any, id: string, mode: string, _: unknown, gate: any) => s.withProjectLock('p', async () => { await gate.begin(); wrote.push(`${id} ${mode}`); return { ok: true, output: 'WRITEBACK OK' } }, gate.signal) } })
+// 不用 vi.mock：routes、service、confirm-acts 互相引用，谁先载入一变，换上的就不是 confirm-acts 手里那一份，真的写回会跑起来
+beforeEach(() => { vi.spyOn(routes, 'runWriteback').mockImplementation((async (s: any, id: string, mode: string, _: unknown, gate: any) => s.withProjectLock('p', async () => { await gate.begin(); wrote.push(`${id} ${mode}`); return { ok: true, output: 'WRITEBACK OK' } }, gate.signal)) as never) })
 const room = async (c: Case): Promise<Room> => { wrote = []; const x = await setup(); await c.ready?.(x); return x }
 
 describe('没人点就办不成', () => {

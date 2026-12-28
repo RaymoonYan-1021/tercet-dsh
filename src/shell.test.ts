@@ -247,7 +247,9 @@ describe('拆出来的词和真的 shell 传给程序的一模一样', () => {
    * 这几段各自的参数，真的 shell 都得原样收到过；它要是把这一段并进了上一条命令，这里就对不上。
    */
   const same = (got: string[], line: string, shell: Shell, label: string) => {
-    if (splitCommand(line, shell)?.every(p => p.words)) expect(got, label).toEqual(expected(line, shell))
+    // 用 | 接起来的几条是同时跑的，谁先记下说不准：只比是不是那几条
+    const order = (list: string[]): string[] => /(?<!\|)\|(?!\|)/.test(line) ? [...list].sort() : list
+    if (splitCommand(line, shell)?.every(p => p.words)) expect(order(got), label).toEqual(order(expected(line, shell)))
     else for (const want of expected(line, shell)) expect(got, label).toContain(want)
   }
   const powershells = ['powershell.exe', 'pwsh.exe'].filter(exe => spawnSync(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'exit 0']).status === 0)
