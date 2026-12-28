@@ -165,10 +165,10 @@ export interface TellLine { at: string; who: string; text: string; out?: true; p
  * 一个分支问另一个分支的一句话（asks.ts）。from 问 to（分支 id），names 是当时右栏的标题；word 是照他哪句话问的（rpcId，或“中控 消息编号”），同一句话同一个分支只问一次。
  * step：sent 问出去了；read 它读到了、还没答；answered 有回答了（answer；bad 是没答成，answer 是原因）、还没送到；told 送到了；failed 作罢了。
  * asked、told：交给被问的、交回来问的那一边，各自最近的那一次。wakes：为它叫起过谁、什么时候。
- * said：用户那句原话，摆给被问的那边看，它照着才能接着传；by：不是 from 自己问的，是这个分支照同一句话替它往下传的，回答照样送回 from。
+ * said：用户那句原话，摆给被问的那边看，它照着才能接着传；before：他在那以前对问话那边说过的几句，只为看懂 said 指的是什么（“再试试”）；by：不是 from 自己问的，是这个分支照同一句话替它往下传的，回答照样送回 from。
  * again：正答着被用户插的话打断过一次，等它停稳了再请它答，只再请这一次；calm：先放着，回答来了也不叫问的那一边（他在那边按了停、叫不起来），等它下次开工一起给。
  */
-export interface TellAsk { id: string; at: string; from: string; to: string; names: { from: string; to: string; by?: string }; text: string; word: string; said?: string; by?: string; step: 'sent' | 'read' | 'answered' | 'told' | 'failed'; answer?: string; bad?: true; asked?: TellHand; told?: TellHand; wakes?: Array<{ at: string; who: 'to' | 'from' }>; again?: true; calm?: true }
+export interface TellAsk { id: string; at: string; from: string; to: string; names: { from: string; to: string; by?: string }; text: string; word: string; said?: string; before?: string[]; by?: string; step: 'sent' | 'read' | 'answered' | 'told' | 'failed'; answer?: string; bad?: true; asked?: TellHand; told?: TellHand; wakes?: Array<{ at: string; who: 'to' | 'from' }>; again?: true; calm?: true }
 /** 交出去的一次：是哪条提示（消息编号）、什么时候、第几次。alone：那一轮就是为它叫起来的，是第几轮。 */
 export interface TellHand { note: string; at: string; n: number; alone?: true; turn?: number }
 /** 说出去的一句没读到就没了：lapsed 作废了，replaced 被说话的人自己更新的一句换掉了。 */

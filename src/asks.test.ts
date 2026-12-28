@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ANSWER_MAX, ASK_KEEP_MS, ASKS_KEPT, ASKS_PER_WORD, CALL_PREFIX, carrierOf, ONLY_ANSWER, ONLY_TELL, QUIET_LOOKS, QUIET_STEPS, SAID_MAX, speaks, stoppedByHim, turnSeen, WAKES_EACH, WAKES_PAIR, WAKES_PROJECT } from './asks.js'
+import { ANSWER_MAX, ASK_KEEP_MS, ASKS_KEPT, ASKS_PER_WORD, BEFORE_EACH, BEFORE_MAX, CALL_PREFIX, carrierOf, ONLY_ANSWER, ONLY_TELL, QUIET_LOOKS, QUIET_STEPS, SAID_MAX, speaks, stoppedByHim, turnSeen, WAKES_EACH, WAKES_PAIR, WAKES_PROJECT } from './asks.js'
 import { apply } from './index.js'
 import { log } from './log.js'
 import { isPluginNote, wantsQuickReply } from './quick.js'
@@ -664,6 +664,28 @@ describe('他让 A 传话给 B、再由 B 传给 C', () => {
       expect(x.lines('sa')).toEqual([`out 星际穿越 ${FULL} answered`, 'back 星际穿越 已经传给第三个了。 轮2', 'back 第三个 收到，二加二等于四。 轮2'])
       expect(x.lines('sb')).toEqual([`in 新分支 ${FULL} 轮1`, `passed 第三个 ${TEXT} answered`]); expect(x.lines('sc')).toEqual([`handed 星际穿越 ${TEXT} 轮1`]); await x.quit()
     }
+  })
+
+  it('后来他只说一句“再试试”：前面说过的那句也摆给 B、C 看，看得懂要往下传；叫谁、叫几个还是只算刚说的这一句', async () => {
+    for (const way of ['在 A 里说的', '在中控说的']) {
+      const x = await rig({ a: { orders: [{ quote: '让新分支向星际穿越传话', whole: SAID, messageId: 'said-1', at: 'x' }], clicked: ['点的'], edits: [{ id: '改前', at: 'x', before: ['x'], sent: [{ rpc: '改后' }] }] } }), again = human('再试试')
+      x.A.model = play({ text: '好' }, { text: '好' }, { text: '好' }, { text: '好' }, { text: '好' }, { calls: [ask('星际穿越', FULL)] }, { text: '去传了。' }, { text: '传到了。' }); x.B.model = late({ calls: [ask('第三个', TEXT)] }, { text: '传给第三个了。' }); x.C.model = late({ text: '收到。' })
+      // 前面几句：完整的那句；点选项点出来的、他改掉了的、插件说的，都不算他说过；一样的只摆一次
+      for (const m of [way === '在 A 里说的' ? human(SAID) : task('【中控转述】用户原话：“让新分支向星际穿越传话”\n照做'), human('点出来的字', { rpcId: '点的' }), human('改掉了的字', { rpcId: '改前' }), task('【中控安排】插件说的字'), human('再试试')]) { x.A.followup(m); await x.calm(20) }
+      expect(x.list()).toEqual([]); x.A.followup(again); await x.calm(200)
+      for (const got of [textOf(x.B.seen[0]![0]), textOf(x.C.seen[0]![0])]) {
+        expect(got).toContain('它照的是用户这句话'); expect(got).toMatch(new RegExp(`「再试试」.*前面还说过.*「${SAID}」`)); expect(got.split('「再试试」')).toHaveLength(2)
+        for (const no of ['点出来的字', '改掉了的字', '插件说的字']) expect(got).not.toContain(no)
+      }
+      expect([way, ...x.list().map(a => [a.from, a.to, a.by, a.word, a.step].join())]).toEqual([way, `a,b,,${again.source.rpcId},told`, `a,c,b,${again.source.rpcId},told`]); await x.quit()
+    }
+  })
+
+  it('前面的话只带最近几句，长的留头留尾；头一次说的，没有前面的就不提', async () => {
+    const x = await rig(), long = '开头' + '很长'.repeat(400) + '结尾'; x.A.model = play(...Array.from({ length: BEFORE_MAX + 1 }, () => ({ text: '好' })), { calls: [ask('星际穿越', FULL)] }, { text: '去传了。' }, { text: '好' }); x.B.model = late({ text: '收到。' })
+    for (const m of [human('最早的一句'), ...Array.from({ length: BEFORE_MAX - 1 }, (_, i) => human('第 ' + i + ' 句')), human(long)]) { x.A.followup(m); await x.calm(15) }
+    x.A.followup(human('照刚才说的再来')); await x.calm(150); const got = textOf(x.B.seen[0]![0]); expect(got).not.toContain('最早的一句'); expect(got).toContain('「第 0 句」'); expect(got).toMatch(/「开头.*（中间省略）.*结尾」/); expect(x.list()[0].before!.join('').length).toBeLessThan(BEFORE_MAX * (BEFORE_EACH + 20))
+    const y = await rig(); chain(y); y.A.followup(human(SAID)); await y.calm(150); expect(textOf(y.B.seen[0]![0])).not.toContain('前面还说过'); expect(y.list()[0].before).toBeUndefined()
   })
 
   it('传不成圈，额度还是同一句话的那一份：传回头一个、传给已经传过的，都不叫，说清楚；第三个还能再传给第四个，第五个就满了；传不成的不留话', async () => {
