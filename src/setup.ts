@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Door } from './door.js'
-import { psQuote, runConfined } from './git.js'
+import { psQuote, runConfined, psEnv } from './git.js'
 import type { KeysGate } from './keys-gate.js'
 import type { HostContext, SandboxExecutionPolicy } from './types.js'
 
@@ -64,7 +64,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
 /** 异步跑一个小命令拿输出：检查期间不能卡住整个 DSH。 */
 function run(file: string, args: string[]): Promise<string> {
   return new Promise((done, fail) => {
-    execFile(file, args, { encoding: 'utf8', windowsHide: true, timeout: 60_000 }, (error, stdout) => { if (error) fail(error); else done(String(stdout)) })
+    execFile(file, args, { env: psEnv(), encoding: 'utf8', windowsHide: true, timeout: 60_000 }, (error, stdout) => { if (error) fail(error); else done(String(stdout)) })
   })
 }
 

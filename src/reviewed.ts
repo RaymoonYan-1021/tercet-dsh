@@ -37,6 +37,12 @@ export function sinceReview(seen: ReviewedVersion | undefined, pkg: ThreadPackag
 
 /** 交给它改的那几处，先后就是编号，不再变。by 是哪次审查；told 是它交付时一处一处的交代（和 asked 一一对应），from 是交代的时候手上是哪一版（包名会重用，连它停在哪个提交一起认）。 */
 export interface ReviewFixes { by: string; asked: ReviewFinding[]; told?: CheckItem[]; from?: Pick<ThreadPackage, 'name' | 'head'> }
+/**
+ * 出好新的一版时：上一版审过、已经写回了的，这一版算新的一件活，要重新审。记在登记里，请人审查时划掉（service.createReview）。
+ * 没写回的不算：那是照审查的意见改的、同一件活接着改的，只审一次。插件替他出的“剩下的那一版”也不算，内容是审过的（出包那边不叫这个）。
+ */
+export const nextRound = (cur: ThreadRecord): Partial<ThreadRecord> => cur.reviewedBy && cur.package?.landed && !cur.package.undone ? { reviewAgain: true } : {}
+
 type Asked = Pick<ThreadRecord, 'reviewFixes' | 'package'>
 export const fixItem = (i: number): string => `审查${i + 1}`
 

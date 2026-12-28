@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // 临时目录写成缩写的（RUNNER~1），换成全名：原因见 scripts/test.mjs
 process.env.TEMP = process.env.TMP = realpathSync.native(tmpdir())
+// 从 PowerShell 7 里起的测试（GitHub 的机器就是）带着它的模块路径，考题自己起的 powershell.exe 会拿错模块。插件自己的那份在 src/git.ts 里管，ps-modules.test.ts 专门考
+for (const key of Object.keys(process.env)) if (key.toUpperCase() === 'PSMODULEPATH') delete process.env[key]
 if (!process.env.TERCET_DSH_TEST_OWN) {
   process.env.TERCET_DSH_TEST_OWN = String(process.pid)
   let own

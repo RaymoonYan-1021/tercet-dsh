@@ -11,7 +11,7 @@
  * 到 NOTICE 提醒它一次，写明最近反复在做的是什么；提醒过、又到了 STOP，不直接掐断：工具收走，只让它写最后的回答（做成了什么、卡在哪、试过什么），分支接得上；还不写的才结束它。
  * 用户中途改了要求、有人又跟它说了话，从头记；它的对话压缩过，以前见过的它自己也不记得了，重看一遍算新的。
  *
- * 两个界线是照两百来份干完了的子 Agent 记录回放定的（一万五千多步，别的模型的）：正常干活时这个数最高只到过 1，NOTICE 留了四倍，STOP 再翻一倍。
+ * 两个界线是照干完了的真实记录回放定的：别的模型的子 Agent 两百来份（一万五千多步），DeepSeek 的分支和子 Agent 几十份（三千六百多步）。正常干活时这个数最高到过几，见 docs/细则/帮手.md；一次都没到 NOTICE。
  * 看不出来的：每次都看到一点新东西、可就是没用的（没完没了地查资料），那归预算管。
  */
 import { createHash } from 'node:crypto'
@@ -80,8 +80,11 @@ export function judge(call: Call, seen: Set<string>, fileState: FileState): -1 |
   }
   const text = bare(call) + call.pictures, same = saw(`${key} 成 ${hash(text)}`), long = text.length >= TELLING, known = long && saw('成 ' + hash(text))
   if (call.took >= WAIT_MS) return known || same || !long ? 0 : -1
-  if (known || (same && TELLS.includes(call.name))) return 1
-  return long || call.pictures ? (same ? 1 : -1) : 0
+  // 一样的叫法、一样的结果，没有变；短的只认结果说得清的那几样工具
+  if (same) return long || call.pictures || TELLS.includes(call.name) ? 1 : 0
+  // 换了叫法、结果却见过：读东西的是没看到新的；改东西、点东西的，回的常是同一句“做好了”，看不出来
+  if (known) return TELLS.includes(call.name) ? 1 : 0
+  return long || call.pictures ? -1 : 0
 }
 
 /** 一步里的几次合起来：有一个看到新的就是新的；在等东西的不算；剩下的有一个是见过的，就是没进展（改一下、跑一遍、还是那个错，常在一步里）。 */

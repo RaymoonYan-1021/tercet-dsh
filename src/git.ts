@@ -16,6 +16,16 @@ const GIT_ENV: Record<string, undefined> = Object.fromEntries([
   'GIT_REPLACE_REF_BASE', 'GIT_ATTR_SOURCE',
 ].map(key => [key, undefined]))
 
+/**
+ * 起系统自带的 PowerShell（5.1）时拿掉 PSModulePath。
+ * DSH 是从 PowerShell 7 里启动的，这一项就跟着传下来，7 的模块排在前面：5.1 拿到 7 的 Expand-Archive，写回的包一个都解不开（报“找不到 ExtractToDirectory 的重载”）。
+ * 要整个拿掉，5.1 会自己照系统里的设置重新排；不能给空的：给了空的，算文件指纹（Get-FileHash）那一步会坏。
+ */
+const PS_ENV = { PSModulePath: undefined }
+const isPowerShell = (program: string): boolean => /(?:^|[\\/])powershell(?:\.exe)?$/i.test(program)
+/** 不经过 runConfined、自己起 powershell.exe 的，环境用这一份。 */
+export const psEnv = (): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH'))
+
 export interface RunOptions {
   signal?: AbortSignal
   allowedExitCodes?: readonly number[]
@@ -81,7 +91,7 @@ async function runOnce(
     cwd,
     signal: control,
     graceMs: 3_000,
-    env: { ...GIT_ENV, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1', ...options.env },
+    env: { ...GIT_ENV, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', GIT_NO_LAZY_FETCH: '1', ...isPowerShell(argv[0]) ? PS_ENV : {}, ...options.env },
     stdio: { stdin: 'ignore', stdout: { maxBytes: maxOutputBytes }, stderr: { maxBytes: 1024 * 1024 } },
   })
   try {

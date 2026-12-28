@@ -420,8 +420,10 @@ export interface ThreadRecord {
   reviewedBy?: string
   /** 审查按条交上来的结果（记在审查的那个分支上） */
   reviewResult?: import('./orchestrate.js').ReviewResult
-  /** 审查查出要改的，插件自动交给它改过几轮：只有一轮，之后的审查再查出问题也不自动交 */
+  /** 审查查出要改的，插件自动交给它改过几轮：只有一轮，之后的审查再查出问题也不自动交；写回以后又交了新的一版，再请人审查时重新算 */
   reviewFixRounds?: number
+  /** 审过的那一版已经写回，手上是之后新交的：全力模式还要再审一次，那一轮也重新给（reviewed.ts 的 nextRound）。请人审查时划掉 */
+  reviewAgain?: true
   /** 审查看的是哪一版，开审查那一刻记下的（记在审查的那个分支上，reviewed.ts） */
   reviewed?: import('./reviewed.js').ReviewedVersion
   /** 审查查出、交给它改的那几处，和它交付时的交代（reviewed.ts） */

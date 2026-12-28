@@ -168,4 +168,22 @@ describe('真的 git 出的包，每个文件的内容对得上', () => {
     const b = await make('two'); put(live, 'two.md', '你加的\n'); put(live, 'doc.txt', doc.with(1, '分支改的\n').with(7, '你改的\n').join('')); put(rec(b).worktreePath!, 'doc.txt', doc.with(1, '分支又改的\n').join(''))
     await delivery.deliver(b, summary, signal); expect(said(b)).toBe('看的是早先一版，这一版有 1 个文件没看过')
   }, 120_000)
+
+  it('写回以后又交了新的一版：全力模式重新审，查出的重新给改一轮；照意见改的那一版、写回剩下的，不再审；没开全力的只把轮数还给它', async () => {
+    const git = (cwd: string, ...a: string[]) => execFileSync('git', a, { cwd, encoding: 'utf8' }), live = join(root, 'live'), work = join(root, 'work'), dl = join(root, 'dl'); for (const d of [live, work, dl]) mkdirSync(d)
+    writeFileSync(join(live, 'doc.txt'), 'v1\n'); const h = fakeHost(work), s = new ThreadsService({ ...h.ctx, get: withCopies(h) } as never, config, h.projects, h.threads), delivery = new Delivery(s); s.roster.memo = { ids: [] }
+    s.recyclePath = async (dir: string) => { rmSync(dir, { recursive: true, force: true }); return dir }; s.sendToBranch = (async () => undefined) as never
+    const pid = (await s.initProject(h.agent, { liveFolder: live, downloadsDir: dl }, signal)).project.id, summary = { changes: 'c', reason: 'r', verify: 'v', risks: '无', plain: 'p' }, rec = (id: string): ThreadRecord => h.threads.get(id)
+    const pause = (paused?: true) => h.projects.update(pid, (p: any) => ({ ...p, paused })), wt = join(work, '.agents', 'worktrees', 'thread', 'one'), now = new Date().toISOString(), main = git(work, 'rev-parse', 'main').trim(); git(work, 'worktree', 'add', '-q', '-b', 'thread/one', wt, 'main')
+    await h.projects.update(pid, (p: any) => ({ ...p, fullPower: true })); await h.threads.put('one', { id: 'one', projectId: pid, sessionId: 's-one', name: 'one', title: 'one', goal: 'g', level: 'hard', writeScopes: ['.'], worktreePath: wt, branch: 'thread/one', baseCommit: main, basedOn: main, repositoryRoot: work, provider: 'p', model: 'm', reasoningEffort: 'high', status: 'working', budgetTokens: 1, usedTokens: 0, createdAt: now, updatedAt: now })
+    /** 改几个文件、交一版；项目暂停着开审查，只登记、不启动。返回这时审查它的是哪个 */
+    const hand = async (files: Record<string, string>): Promise<string | undefined> => { for (const [name, text] of Object.entries(files)) writeFileSync(join(wt, name), text); await pause(true); const was = rec('one').reviewedBy, due = Boolean(rec('one').package?.landed) || !was; await s.deliver('one', summary, signal); if (due) await vi.waitFor(() => { expect(rec('one').reviewedBy).not.toBe(was) }, 20_000); else await new Promise(r => setTimeout(r, 300)); await pause(); return rec('one').reviewedBy }
+    const finds = (id: string) => s.submitReport(rec(id), '看完了', { verdict: 'fix', findings: [{ title: '空的会报错', where: 'doc.txt', when: '空的时候', effect: '报错', kind: 'fix' }] } as never), land = async () => { expect((await runWriteback(s, 'one', 'Apply')).output).toContain('OK'); await s.withProjectLock(pid, async () => undefined) }
+    const first = await hand({ 'doc.txt': 'v2\n' }); expect((await finds(first!))!.handed).toBe('sent'); expect(await hand({ 'doc.txt': 'v3\n' })).toBe(first); expect(rec('one').reviewAgain).toBeUndefined(); await land()
+    const second = await hand({ 'doc.txt': 'v4\n', 'new.txt': 'n\n' }); expect(second).not.toBe(first); expect(rec('one')).toMatchObject({ reviewedBy: second }); expect(rec('one').reviewFixRounds).toBeUndefined(); expect(rec('one').reviewAgain).toBeUndefined()
+    // 挑一个写、写回剩下的：内容审过了，不算新的一件活
+    expect(await delivery.pick('one', rec('one').package!, ['doc.txt'])).not.toHaveProperty('refused'); await land(); expect(await delivery.packRest('one', signal)).toEqual({ ok: true, message: '' }); expect(rec('one')).toMatchObject({ reviewedBy: second }); expect(rec('one').reviewAgain).toBeUndefined(); await land(); expect((await finds(second!))!.handed).toBe('sent')
+    await h.projects.update(pid, (p: any) => ({ ...p, fullPower: undefined })); writeFileSync(join(wt, 'doc.txt'), 'v5\n'); await s.deliver('one', summary, signal); await new Promise(r => setTimeout(r, 300)); expect(rec('one')).toMatchObject({ reviewedBy: second, reviewAgain: true, reviewFixRounds: 1 })
+    await pause(true); await s.createReview(s.projects.get(pid)!, rec('one'), h.agent, signal); expect(rec('one').reviewFixRounds).toBeUndefined()
+  }, 120_000)
 })

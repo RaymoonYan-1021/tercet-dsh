@@ -71,7 +71,7 @@ import { registerCoordinatorTools } from './tools-coordinator.js'
 import { registerMemoryTools } from './tools-memory.js'
 import { registerWorkerTools } from './tools-worker.js'
 import { registerKidTool } from './tools-kid.js'
-import { GitCommandError, runGit, type RunOptions, psQuote } from './git.js'
+import { GitCommandError, runGit, type RunOptions, psQuote, psEnv } from './git.js'
 import { calledName, fullName, threadsNamed } from './names.js'
 import { fixesLeft, fixItem, fixLines, sinceReview, toldText, versionOf } from './reviewed.js'
 import { asLevel, boardText, briefText, cardsDone, checkProblems, declined, expectedChecks, fixProblems, reviewAged, LEVEL_LABEL, LEVELS, protectedHit, raise, resolveLevel, coordinatorEffort, lowestEffort, turnNotesOf, ROOM_OPENED, whoWoke, userWordsText, taskAgainText, waitingFor, type Brief, type CheckItem, type Level, type ModelGroup, type ModelPick, type ModelTiers, reportBackText, isStale, STALE_MS, memoryText, BY_HAND, byUser, CLAIMED, LOOKED_BY, REST_UNKEPT, GOAL_TEXT, MEMORY_TEXT, MEMORY_DETAIL, type MemoryNote, type Suggestion, instructionsText, STOPPED_LABEL, releasedPaths, stoppedEarly, onlyHandInLeft, questionLines, verdictOf, lastCommandOf, reviewBackText, reviewDetail, reviewFixText, type ReviewResult, leftUnwritten, headOf, keepEnds, shares, upTo, changeNotesText, quotedIn, NOTES_MAX, NOTE_COMMENT, type ChangeNote } from './orchestrate.js'
@@ -655,7 +655,7 @@ export class ThreadsService {
     ].join('; ')
     // 和自检里的 PowerShell 检查一样，由插件直接调 powershell.exe（不经沙箱，只做这一件宿主操作）
     const r = await new Promise<{ ok: boolean; stdout: string; stderr: string }>(resolve => {
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, timeout: 120_000 },
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: psEnv(), encoding: 'utf8', windowsHide: true, timeout: 120_000 },
         (error, stdout, stderr) => resolve({ ok: !error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') || (error ? error.message : '') }))
     })
     if (!r.ok || !r.stdout.includes('RECYCLED')) throw new UserFacingError(`没能放进回收站：${(r.stderr || r.stdout).trim().slice(0, 300)}`)
@@ -2530,16 +2530,16 @@ export class ThreadsService {
         done: ['任务书、项目指令和用户说过的话都逐条对过，改动没做到的都写进了 findings', 'findings 里每一条都写清了：哪个文件哪一处、什么情况下出错、后果是什么'],
       },
     }, signal)
-    if (r.thread) await this.updateThread(t.id, cur => ({ ...cur, reviewedBy: r.thread!.id, ...r.ok ? { reviewFixes: undefined } : {} }))
+    if (r.thread) await this.updateThread(t.id, cur => ({ ...cur, reviewedBy: r.thread!.id, ...r.ok ? { reviewFixes: undefined, ...cur.reviewAgain ? { reviewAgain: undefined, reviewFixRounds: undefined } : {} } : {} }))
     // 以新的这一次为准：上一次查出的不再要它交代，上一次看的是哪一版也不用再留着
     if (r.ok) for (const x of this.threadsOf(project.id)) if (x.reviewed && x.reviewOf === t.id && x.id !== r.thread?.id) await this.threads.update(x.id, cur => ({ ...cur, reviewed: undefined }))
     return r
   }
 
-  /** 全力模式下，难活交付后自动请人审查；请不到不影响交付。 */
+  /** 全力模式下，难活交付后自动请人审查；请不到不影响交付。审过一次的不再审，写回以后又交了新的一版的除外（reviewAgain）。 */
   autoReview(threadId: string): void {
     const t = this.threads.get(threadId), project = t ? this.projects.get(t.projectId) : undefined
-    if (!t || !project?.fullPower || t.direct || t.reviewedBy || t.status !== 'packaged' || asLevel(t.level) !== 'hard') return
+    if (!t || !project?.fullPower || t.direct || (t.reviewedBy && !t.reviewAgain) || t.status !== 'packaged' || asLevel(t.level) !== 'hard') return
     void this.coordinatorAgent(project).then(parent => this.createReview(project, t, parent, AbortSignal.timeout(120_000)))
       .catch(error => log.error('自动审查', '没开起来', error, { threadId }))
   }

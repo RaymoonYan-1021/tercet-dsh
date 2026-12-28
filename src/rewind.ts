@@ -139,7 +139,7 @@ function withdrawn(t: ThreadRecord, at: string): Partial<ThreadRecord> {
   const asking = t.status === 'waiting-user' && !t.directPaused
   return {
     package: undefined, redo: undefined, summary: undefined, checks: undefined, report: undefined, followUpDone: undefined, askedFrom: undefined, directPaused: undefined,
-    reviewedBy: undefined, reviewFixRounds: undefined, reviewFixes: undefined, rewindVoided: at,
+    reviewedBy: undefined, reviewFixRounds: undefined, reviewFixes: undefined, reviewAgain: undefined, rewindVoided: at,
     ...asking ? {} : { status: 'working' as const, stopped: 'user' as const, lastWords: undefined, failure: undefined },
   }
 }

@@ -10,7 +10,7 @@ body:
     attributes:
       label: 版本
       description: Windows、DeepSeek Harness、插件各是哪一版
-      placeholder: Windows 11 24H2 / DSH 0.4.0-rc.1 / Tercet 0.3.7
+      placeholder: Windows 11 24H2 / DSH 0.4.0-rc.1 / Tercet 0.3.8
     validations: { required: true }
   - type: textarea
     id: steps

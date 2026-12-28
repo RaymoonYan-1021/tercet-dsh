@@ -10,6 +10,7 @@ import { addChanges, type Change } from './baseline.js'
 import { expecting, PICKED } from './disk.js'
 import { runConfined } from './git.js'
 import { log } from './log.js'
+import { nextRound } from './reviewed.js'
 import { runWriteback } from './routes.js'
 import { dshHome, PACKAGE_DIR, UserFacingError, type ThreadsService } from './service.js'
 import type { PackageChange, SandboxExecutionPolicy, ThreadPackage, ThreadProject, ThreadRecord, ThreadSummary } from './types.js'
@@ -1195,7 +1196,7 @@ export class Delivery {
       status: 'packaged', summary, failure: undefined, ...merged ? {} : { report: undefined }, mergedAhead: undefined,
       package: { name: pkgName, zipPath: target, base, head, paths: entries.map(e => e.path), changes: recordedChanges, ...noted },
     }
-    if (!rest) await service.updateThread(t.id, packed)
+    if (!rest) await service.updateThread(t.id, { ...packed, ...nextRound(service.threads.get(t.id) ?? t) })
     else {
       // 作不作数和记下新的一版是同一下定的：定下来以前叫停的都停得住，定下来以后就是出好了，再叫停也没有可停的（settled）
       let taken = false

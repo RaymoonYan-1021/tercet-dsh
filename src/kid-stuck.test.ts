@@ -41,6 +41,8 @@ describe('有没有进展', () => {
     ['错越来越少', s => s % 2 ? edit(s, 'z' + s) : use(s, 'pwsh', TEST, `FAIL\n${40 - s} failed | ${s} passed\n[exit code: 1]`), []],
     ['一个接一个读不同的文件', s => use(s, 'read', { file_path: `f${s}.ts` }, `content ${s} `.repeat(30)), []],
     ['一步里并排改同一个文件好几处', s => [...edit(s, 'p' + s, 'b.ts'), ...edit(s, 'p' + s, 'b.ts'), ...edit(s, 'p' + s, 'b.ts')], []],
+    ['换着内容做、工具每次回同一句“做好了”', s => use(s, 'mcp__browser__fill', { ref: 'r' + s, text: '第 ' + s + ' 格' }, 'Filled the field. The page was updated and the change is saved, nothing else on the page moved.'), []],
+    ['同一页反复看，一点没变', s => use(s, 'mcp__browser__snapshot', { tab: 'main' }, 'page: same page, same list, same buttons. '.repeat(4)), [5, 9]],
     ['被停掉的不算', s => use(s, 'pwsh', TEST, 'Error: tool call aborted before dispatch', { bad: true, code: 'ABORTED_BEFORE_DISPATCH' }), []],
   ])('%s', (_, make, at) => { expect(run(make)).toEqual(at) })
 })

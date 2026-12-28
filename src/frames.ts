@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process'
 import { basename, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { psEnv } from './git.js'
 import { outside, scanGif, span, type GifJob, type GifResult } from './gif.js'
 import { log } from './log.js'
 import { ToolInputError } from './tooling.js'
@@ -114,7 +115,7 @@ export function splitVideo(path: string, job: { count: number; edge: number; fro
   return guarded<VideoResult>(signal, ms, () => { child?.kill() }, (done, failed) => {
     // 写全路径：光写名字，Windows 会先在当前文件夹里找
     child = spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(PACKAGE_DIR, 'assets', 'video-frames.ps1'),
-      Buffer.from(path, 'utf8').toString('base64'), String(job.count), String(job.edge), String(job.from ?? 0), String(job.to ?? 1e12)], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      Buffer.from(path, 'utf8').toString('base64'), String(job.count), String(job.edge), String(job.from ?? 0), String(job.to ?? 1e12)], { env: psEnv(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     const out: Buffer[] = []; let said = ''
     child.stdout!.on('data', (chunk: Buffer) => { out.push(chunk) })
     child.stderr!.on('data', (chunk: Buffer) => { if (said.length < 2000) said += chunk.toString('utf8') })
