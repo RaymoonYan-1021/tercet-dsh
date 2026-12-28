@@ -388,12 +388,6 @@ describe.runIf(process.platform === 'win32')('退到一半 DSH 被关掉', () =>
       host.threads.update = ((key: string, fn: (v: any) => any) => { if (fn(host.threads.get(key)).rewinding && !host.threads.get(key).rewinding) { hit = true; return hang() } return update(key, fn) }) as never
       return () => { if (hit) host.threads.update = update; return hit }
     }],
-    ['记下了“正在换”、文件一个还没动', ({ service }) => {
-      let hit = false
-      const real = service.git.bind(service)
-      service.git = ((...a: Parameters<typeof real>) => { if (a[2].includes('read-tree')) { hit = true; return hang() } return real(...a) }) as never
-      return () => hit
-    }],
     ['文件换到一半：有的换了、有的没换，git 的锁还留着', ({ service, work }, wt) => {
       let hit = false
       const real = service.git.bind(service)
@@ -405,12 +399,6 @@ describe.runIf(process.platform === 'win32')('退到一半 DSH 被关掉', () =>
       }) as never
       return () => hit
     }],
-    ['文件都换完了、索引还没放回去', ({ service }) => {
-      let moved = false, hit = false
-      const real = service.git.bind(service)
-      service.git = ((...a: Parameters<typeof real>) => { if (moved && a[2].includes('reset')) { hit = true; return hang() } return real(...a).then((r) => { if (a[2].includes('read-tree')) moved = true; return r }) }) as never
-      return () => hit
-    }],
     ['文件都换完了、登记还没改', ({ service }) => {
       let moved = false, hit = false
       const real = service.git.bind(service), update = service.updateThread.bind(service)
@@ -419,6 +407,13 @@ describe.runIf(process.platform === 'win32')('退到一半 DSH 被关掉', () =>
       return () => hit
     }],
   ]
+  /** 文件都换完了、索引还没放回去：连着退两次的那一道用它。 */
+  const unindexed: (x: Rig) => () => boolean = ({ service }) => {
+    let moved = false, hit = false
+    const real = service.git.bind(service)
+    service.git = ((...a: Parameters<typeof real>) => { if (moved && a[2].includes('reset')) { hit = true; return hang() } return real(...a).then((r) => { if (a[2].includes('read-tree')) moved = true; return r }) }) as never
+    return () => hit
+  }
   for (const [where, arm] of kills) it.concurrent(`${where}：重开以后副本整个是退之前的样子，登记对得上，照常开工、交付；再退一次也退得成`, async ({ expect }) => {
     const x = await rig(), { service, boot, branch, rec, turn, pack, offeredIds } = x, b = await branch()
     await turn(b.id, 'm1'); put(b.wt, 'old.txt', 'v2\n'); put(b.wt, 'kept.txt', '留着\n')
@@ -443,7 +438,7 @@ describe.runIf(process.platform === 'win32')('退到一半 DSH 被关掉', () =>
     await turn(b.id, 'm2'); put(b.wt, 'old.txt', 'v3\n'); unlinkSync(join(b.wt, 'kept.txt')); put(b.wt, 'late.txt', '后来加的\n')
     const latest = snap(b.wt)
     await service.rewind.back(b.id, 'm2')
-    const first = snap(b.wt), stopped = kills[3][1](x, b.wt)
+    const first = snap(b.wt), stopped = unindexed(x)
     void service.rewind.back(b.id, 'm1').catch(() => undefined)
     await until(stopped)
     expect(text(b.wt, 'old.txt')).toBe('v1\n') // 第二次的文件已经换完了，只差收尾

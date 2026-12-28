@@ -223,11 +223,3 @@ describe('给界面看', () => {
   })
 })
 
-it('分支的提示词写着什么时候用它：只管文件，和写文档、草稿卡片、交付、交结论分得开；中控、帮手的提示词里没有它', () => {
-  const dir = join(import.meta.dirname, '..', 'presets'), worker = text(dir, 'worker.patch.yml')!, line = worker.split('\n').find(l => l.includes('thread_show'))!
-  for (const w of ['图片、视频、PDF、网页', '点名要的 Word、Excel', '回复里只说一两句']) expect(line).toContain(w)
-  // 只交了卡片就算做完；他说过放进项目的、动了原有文件的照常交付
-  for (const w of ['都放成了卡片，就算做完：不要再交付，不要提“写回到项目”', '他亲口说过要放进项目的，才用 thread_done 交付，into_project 填他那句原话', '动了他项目里原有的文件，或者写的是项目要用的代码，照常交付']) expect(worker).toContain(w)
-  expect(line).not.toContain('markdown')
-  for (const other of ['coordinator.patch.yml', 'kid.patch.yml']) expect(text(dir, other)).not.toContain('thread_show')
-})

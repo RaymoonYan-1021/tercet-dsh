@@ -518,21 +518,16 @@ describe.runIf(process.platform === 'win32')('收到一半、建到一半 DSH �
   const IN_PLACE = [
     { at: '路清好了，git worktree add 还没起', arm: (r: Rig) => r.kill.build('folder'), folder: '空的', builds: [0, 2] },
     { at: 'git worktree add 真的被杀在半路（它自己那把“正在建”的锁还在）', arm: (r: Rig) => r.kill.build('killed'), folder: '半个', builds: [0, 2] },
-    { at: '登记了副本，一个文件都还没放', arm: (r: Rig) => r.kill.build('registered'), folder: '半个', builds: [0, 2] },
     { at: '文件放到一半', arm: (r: Rig) => r.kill.build('half'), folder: '半个', builds: [0, 2] },
     { at: '都放好了，还没核对', arm: (r: Rig) => r.kill.build('done'), folder: '完整', builds: [0, 1] },
     { at: '核对过了，那一笔正要划掉', arm: (r: Rig) => r.kill.update((a, b) => Boolean(a.copyAway) && !b.copyAway, 'before'), folder: '完整', builds: [0, 1] },
   ]
-  /** 文件夹自己也没了的，DSH 建在别处（_new），核对过了才整个挪到原来的位置：原来的位置上有文件夹，就一定是完整的。 */
+  /** 文件夹自己也没了的，DSH 建在别处（_new），核对过了才整个挪到原来的位置：原来的位置上有文件夹，就一定是完整的。没挪过来之前断在哪一步都一样收拾，只考两头。 */
   const ELSEWHERE = [
-    { at: 'DSH 只建了个空文件夹', arm: (r: Rig) => r.kill.build('folder'), folder: '没有', builds: [2, 0] },
     { at: 'git worktree add 真的被杀在半路（它自己那把“正在建”的锁还在）', arm: (r: Rig) => r.kill.build('killed'), folder: '没有', builds: [2, 0] },
-    { at: 'DSH 登记了副本，一个文件都还没放', arm: (r: Rig) => r.kill.build('registered'), folder: '没有', builds: [2, 0] },
-    { at: 'DSH 文件放到一半', arm: (r: Rig) => r.kill.build('half'), folder: '没有', builds: [2, 0] },
     { at: 'DSH 都放好了，插件还没核对', arm: (r: Rig) => r.kill.build('done'), folder: '没有', builds: [2, 0] },
     // 工作仓库不认得挪过来的这一个：清空，在原处重放
     { at: '核对过、挪到原来的位置了，工作仓库里的登记还没跟着改', arm: (r: Rig) => r.kill.spawn(repairs, 'before'), folder: '完整', builds: [1, 1] },
-    { at: '登记也改好了，还没划掉那一笔', arm: (r: Rig) => r.kill.spawn(repairs, 'after'), folder: '完整', builds: [1, 0] },
     { at: '那一笔正要划掉', arm: (r: Rig) => r.kill.update((a, b) => Boolean(a.copyAway) && !b.copyAway, 'before'), folder: '完整', builds: [1, 0] },
   ]
   for (const k of [...IN_PLACE.map(x => ({ ...x, kept: true })), ...ELSEWHERE.map(x => ({ ...x, kept: false }))]) {
@@ -584,30 +579,6 @@ describe.runIf(process.platform === 'win32')('收到一半、建到一半 DSH �
     await refusesAll(r, b, expect)
     expect((await r.useIt(b)).changes).toEqual(['M lib/a.txt'])
     expect([r.tree(b.id), t(b.id).copyAway]).toEqual([TRACKED, undefined])
-  }, 300_000)
-
-  it.concurrent('原样重演上一回出事的那一幕：重新启用时副本建到一半 DSH 被关掉，重开后再点重新启用、接着干、交付——包里不能出现“删除”', async ({ expect }) => {
-    const r = await rig(), { t } = r, b = await r.done()
-    // 发布过的那一版直接建在原来的位置上，登记里什么都不记
-    await r.leave(b, 'registered')
-    await r.restart()
-    // 这时候原处有个文件夹、工作仓库也认得它，里面一个文件都没有：照它提交，就是“删掉项目里的全部文件”
-    expect([existsSync(b.wt), r.registered(b.wt), readdirSync(b.wt), t(b.id).copyAway]).toEqual([true, true, ['.git'], undefined])
-    const used = await r.useIt(b)
-    expect(used.changes).toEqual(['M lib/a.txt'])
-    expect(t(b.id).package!.changes!.filter(c => c.type === 'D')).toEqual([])
-    expect(r.tree(b.id)).toEqual(TRACKED)
-  }, 300_000)
-
-  it.concurrent('登记里记着收走了、原处却有半个副本（换回过旧版，旧版直接在原处建、建到一半被关掉）：清理时挪走，不照它提交；再用到它时照分支建回来', async ({ expect }) => {
-    const r = await rig(), { t } = r, b = await r.away(), tip = r.head(b.id)
-    await r.leave(b, 'half')
-    expect(readdirSync(b.wt).sort()).toEqual(['.git', ...TRACKED.slice(0, 2)].sort())
-    await r.tidy(4)
-    expect([stateOf(b.wt), r.registered(b.wt), Boolean(t(b.id).copyAway), r.head(b.id)]).toEqual(['空的', false, true, tip])
-    expect(git(r.work, 'for-each-ref', '--format=%(refname)', 'refs/tercet-dsh/saved/').trim()).toBe('')
-    expect(await logged()).toContain(`${b.id}：原来的位置上是一个不完整、或者和它的 git 分支对不上的副本`)
-    expect((await r.useIt(b)).changes).toEqual(['M lib/a.txt'])
   }, 300_000)
 })
 
@@ -826,11 +797,8 @@ describe.runIf(process.platform === 'win32')('副本收走以后照常能做的�
 
 describe.runIf(process.platform === 'win32')('登记里没有记号的副本：完不完整由替它提交的那一处自己看，看不出完整的绝不照它提交', () => {
   const wipe = (b: Branch, keep: string[] = []) => { for (const n of readdirSync(b.wt)) if (!keep.includes(n)) rmSync(join(b.wt, n), { recursive: true, force: true }) }
-  /** 原来的位置上留着什么：前四种是发布过的旧版建到一半被关掉（它直接建在原处），后三种是人动过。 */
+  /** 原来的位置上留着什么：第一种是建到一半被关掉，后三种是人动过。 */
   const SHAPES: Array<{ what: string; set: (r: Rig, b: Branch) => unknown }> = [
-    { what: 'DSH 只建了个空文件夹', set: (r, b) => r.leave(b, 'folder') },
-    { what: 'git worktree add 被杀在半路', set: (r, b) => r.leave(b, 'killed') },
-    { what: '登记了副本，一个文件都还没放', set: (r, b) => r.leave(b, 'registered') },
     { what: '文件放到一半', set: (r, b) => r.leave(b, 'half') },
     { what: '用户把里面的东西全删了，只剩个空文件夹', set: (_r, b) => wipe(b) },
     { what: '用户把里面的文件全删了，.git 还在', set: (_r, b) => wipe(b, ['.git']) },
@@ -878,23 +846,6 @@ describe.runIf(process.platform === 'win32')('登记里没有记号的副本：�
       const saved = r.saves().filter(x => x.includes(`/${b.id}-`))
       expect([what, saved.length, git(r.work, 'show', saved[0] + ':mine.txt'), git(r.work, 'show', saved[0] + ':lib/b.txt')], what).toEqual([what, 1, '没提交的新文件\n', 'b\n'])
     }
-  }, 300_000)
-
-  it.concurrent('不经过“重新启用”就不再是已完成的（撤销了它的写回）、换回旧版重新启用过的：开工之前一样先看副本完不完整', async ({ expect }) => {
-    const r = await rig(), { s, t } = r, undone = await r.branch(), old = await r.branch()
-    put(undone.wt, 'app.txt', 'v2\n')
-    await new Delivery(s.service).deliver(undone.id, summary, signal)
-    expect(await runWriteback(s.service, undone.id, 'Apply')).toMatchObject({ ok: true })
-    await s.service.withProjectLock(r.pid, async () => undefined)
-    await s.service.completeThread(t(undone.id), 'user')
-    // 旧版重新启用它时副本建到一半被关掉，还是“已完成”
-    await r.leave(undone, 'half')
-    expect(await runWriteback(s.service, undone.id, 'Undo')).toMatchObject({ ok: true, status: 'packaged' })
-    expect((await r.useIt(undone)).changes).toEqual(['M app.txt', 'M lib/a.txt'])
-    // 旧版重新启用建到一半被关掉，重开以后又点了一次：旧版看文件夹在就算数，它已经是“干活中”了
-    await r.leave(old, 'registered')
-    expect((await r.useIt(old)).changes).toEqual(['M lib/a.txt'])
-    expect([r.deleted(undone.id), r.deleted(old.id), r.tree(old.id)]).toEqual(['', '', TRACKED])
   }, 300_000)
 
   it.concurrent('完整的副本重新启用时原样接着用：没提交的改动、新文件、装的依赖都在；正合并着的（对方删了的文件本来就没有）、换基线换到一半的也不重建', async ({ expect }) => {

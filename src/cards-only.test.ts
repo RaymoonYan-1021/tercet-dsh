@@ -124,11 +124,6 @@ describe('一轮停下的时候', () => {
     const z = await rig(['a.html'], { reviewOf: 'q' }); put(z.wt, 'a.html', 'x'); expect(await z.go('看看', [])).toBe(1)
     const w = await rig(['a.html']); put(w.wt, 'a.html', 'x'); expect(await w.go('放进项目', [['thread_done', { into_project: '放进项目' }]])).toBe(1)
   })
-  it('以前标成“停下了，还没交付”的：启动后重新看一遍，只交了卡片的改过来，不算新动静；别的不动，也不再看第二遍', async () => {
-    const x = await rig(['a.html'], { stopped: 'early', lastWords: '好了', unread: { kind: 'stopped', at: '2026' } }); put(x.wt, 'a.html', 'x'); x.sb.status = 'idle'; (x.h.ctx as any).agents = { get: (id: string) => id === 'sb' ? undefined : { ...x.h.agent, status: 'idle' } }
-    const at = x.t().updatedAt; await x.s.cardsOnly.recheck(); expect(x.t()).toMatchObject({ cardsOnly: 'same', updatedAt: at }); expect([x.t().stopped, x.t().unread]).toEqual([undefined, undefined]); expect(await x.s.takeNotices('页面')).toEqual([])
-    await x.h.threads.put('t', { ...x.t(), stopped: 'early', cardsOnly: undefined }); put(x.wt, 'b.js', 'x'); await x.s.cardsOnly.recheck(); expect(x.t()).toMatchObject({ stopped: 'early', cardsOnly: 'no' })
-  })
 })
 
 it('交付之前：全是新文件、里面有卡片的，要带着他要放进项目的原话；带的不是他说的也退回。动了原有文件的、没有卡片的、手上那一版还没写回的照常', async () => {

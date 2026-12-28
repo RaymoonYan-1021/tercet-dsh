@@ -256,7 +256,7 @@ describe('开“直接改项目”：他点了才登记', () => {
 describe('点了“办”、还没真的动手的那几秒', () => {
   const T = { toFake: ['setTimeout', 'clearTimeout'] as const }
   it('先等几秒：这期间卡片上写着正在删，分支还在；到时候才删。直接改也一样', async () => {
-    const x = await setup(); x.s.confirms.graceMs = 60; await x.del(); const clicked = x.click('删掉'); await moment(); await moment(); expect(x.cards()).toMatchObject([{ clicked: true, doing: '正在删分支「导出」…', undo: true }]); expect(x.t()).toBeDefined()
+    const x = await setup(); x.s.confirms.graceMs = 1500; await x.del(); const clicked = x.click('删掉'); await moment(); await moment(); expect(x.cards()).toMatchObject([{ clicked: true, doing: '正在删分支「导出」…', undo: true }]); expect(x.t()).toBeDefined()
     const { id, look: saw } = x.cards()[0]; expect((await x.post('confirm', { id, pick: '删掉', saw })).body.error).toContain('正在办'); expect((await clicked).status).toBe(200); expect(x.t()).toBeUndefined()
   })
   it('撤销：没删，写着“你撤销了”，点的那一下也回来说没办；同一句话不能再拿来摆。已经了结的撤销不了；电脑忙，撤销比点的那一下先到的，也没删', async () => {
@@ -274,23 +274,25 @@ describe('点了“办”、还没真的动手的那几秒', () => {
       ['交付了', x => x.s.updateThread('t', { status: 'packaged', package: PKG as never }), '没删分支「导出」：它手上的改动变了'], ['改了名', x => x.s.renameThread('t', '别的名字'), '刚改了名字'], ['暂停', x => x.h.projects.update('p', (p: any) => ({ ...p, paused: true })), '项目刚暂停了'],
     ]
     for (const [what, change, why] of cases) {
-      const x = await setup(); x.s.confirms.graceMs = 80; await x.del(); const clicked = x.click('删掉'); await moment(); await moment(); await change(x); const r = await clicked
+      const x = await setup(); x.s.confirms.graceMs = 1500; await x.del(); const clicked = x.click('删掉'); await moment(); await moment(); await change(x); const r = await clicked
       expect([what, r.status, r.body.error]).toEqual([what, 400, expect.stringContaining(why)]); expect(x.t(), what).toBeDefined(); expect(x.cards(), what).toHaveLength(['改了名', '暂停'].includes(what) ? 1 : 0)
     }
   })
+  /** 他一开口、一撤销，等着的那一下当场就不等了：这里给得宽，慢的机器也赶得上看，考题不会真等这么久 */
+  const WAITS = 60_000
   /** 试过的 36 种，最后几句和卡片毫不相干：都停，这是故意的 */
   const SAYS = ['等等，先别删', '等一下', '等下', '停', '停！', '别', '别删', '先别', '不要', '不删了', '不要删', '别删导出', '导出先留着', '不对', '点错了', '我点错了', '搞错了', '不是这个', '撤销', '撤回', '取消', '取消删除', '算了', '慢着', '且慢', '等会儿', '先不删', '还是留着吧', '不不不', '我后悔了', 'stop', 'wait', 'no', 'cancel', '删错了', '不是导出，是登录', '等等，先别删，登录那边还要用它', '先别删，登录还没做完呢', '停！登录要用到它的东西', '算了，先把登录做完', '先别删导出', '等等，先别删 branch-1，登录还要用', '登录先别删', '今天天气不错', '把首页改一下', '删吧', '好', '？']
   it('他又说了话，不管说的是什么、提到了哪个分支，这一下先不算：没办，卡片一律留着能再点；中控听到的是先没办', async () => {
     for (const say of SAYS) for (const who of ['coord', 'sb'] as const) {
-      const x = await setup(); await x.del(); x.s.confirms.graceMs = 60; const clicked = x.click('删掉'); await moment(); await moment(); expect(x.cards()[0].clicked, say).toBe(true); const told = await x.type(who, say); expect((await clicked).body.error, say).toBe('你又说了话，先没办。还要办，再点一次“删掉”'); expect(x.t(), say).toBeDefined()
+      const x = await setup(); await x.del(); x.s.confirms.graceMs = WAITS; const clicked = x.click('删掉'); await moment(); await moment(); expect(x.cards()[0].clicked, say).toBe(true); const told = await x.type(who, say); expect((await clicked).body.error, say).toBe('你又说了话，先没办。还要办，再点一次“删掉”'); expect(x.t(), say).toBeDefined()
       // 在分支里说的，它跟着就开工了：卡片照“又开始干活了”收走，写明为什么，也不是认了他说的什么
       if (who === 'sb') { expect([say, x.cards().length, x.done().at(-1)!.line]).toEqual([say, 0, '没删分支「导出」：它又开始干活了。还要办，再说一次']); continue }
       expect(x.cards(), say).toHaveLength(1); expect(x.cards()[0].clicked).toBeUndefined(); expect(told!.at(-1), say).toContain('还没动手他又说了这句，所以插件先没办')
-      expect((await x.click('删掉')).status, say).toBe(200); expect(x.t()).toBeUndefined()
+      x.s.confirms.graceMs = 0; expect((await x.click('删掉')).status, say).toBe(200); expect(x.t()).toBeUndefined()
     }
   })
   it('停住以后他再说一句不要了：这时没点着，照平常那样认，卡片收走', async () => {
-    const x = await setup(); await x.del(); x.s.confirms.graceMs = 60; const clicked = x.click('删掉'); await moment(); await moment(); await x.type('coord', '算了别删了'); expect((await clicked).status).toBe(400); expect(x.cards()).toHaveLength(1); await x.type('coord', '算了别删了'); expect(x.cards()).toEqual([]); expect(x.done().at(-1)!.line).toBe('没删分支「导出」：你说了先不要'); expect(x.t()).toBeDefined()
+    const x = await setup(); await x.del(); x.s.confirms.graceMs = WAITS; const clicked = x.click('删掉'); await moment(); await moment(); await x.type('coord', '算了别删了'); expect((await clicked).status).toBe(400); expect(x.cards()).toHaveLength(1); await x.type('coord', '算了别删了'); expect(x.cards()).toEqual([]); expect(x.done().at(-1)!.line).toBe('没删分支「导出」：你说了先不要'); expect(x.t()).toBeDefined()
   })
   it('开着两个窗口：一边点了“办”，还没动手，另一边点“不办”：不办，卡片照“他点了不办”收掉；已经动手了的收不回来', async () => {
     for (const [act, yes, no, who] of [['删', '删掉', '不删', 'coord'], ['直接改', '直接改', '不，先出包给我看', 'sb']] as const) for (const queued of [false, true]) {
@@ -306,7 +308,7 @@ describe('点了“办”、还没真的动手的那几秒', () => {
     const y = await setup(); await y.del(); y.s.confirms.graceMs = 300; const again = y.click('删掉'); await moment(); await moment(); await y.type('coord', '先别删'); expect((await again).status).toBe(400); expect(y.t()).toBeDefined()
   })
   it('直接改项目也一样，在分支里说、在中控说都算', async () => {
-    for (const who of ['coord', 'sb'] as const) for (const say of ['等一下', '点错了', '今天天气不错']) { const x = await setup(); await x.direct(); x.s.confirms.graceMs = 60; const clicked = x.click('直接改', 'sb'); await moment(); await moment(); await x.type(who, say); expect((await clicked).body.error, say).toContain('你又说了话'); expect(x.t().direct, say).toBeUndefined() }
+    for (const who of ['coord', 'sb'] as const) for (const say of ['等一下', '点错了', '今天天气不错']) { const x = await setup(); await x.direct(); x.s.confirms.graceMs = WAITS; const clicked = x.click('直接改', 'sb'); await moment(); await moment(); await x.type(who, say); expect((await clicked).body.error, say).toContain('你又说了话'); expect(x.t().direct, say).toBeUndefined() }
   })
   it('正排着队等锁也一样；他说话和轮到了撞在一起，谁先到算谁的，没有一半一半', async () => {
     const x = await setup(); let free = () => undefined as void; const held = x.s.withProjectLock('p', () => new Promise<void>((r) => { free = r })); await x.del(); const clicked = x.click('删掉'); await moment(); await moment(); free(); await x.type('coord', '等一下'); await held; expect((await clicked).status).toBe(400); expect(x.t()).toBeDefined() // 锁刚放开、还没动手
@@ -320,7 +322,7 @@ describe('点了“办”、还没真的动手的那几秒', () => {
     expect((await x.step('coord', [early]))!.at(-1)).toContain('用户刚在卡片上点了，插件这就去办'); expect((await clicked).status).toBe(200); expect(x.t()).toBeUndefined()
   })
   it('DSH 正好在这几秒里关了：没删，卡片还在，重开以后也不会自己去删', async () => {
-    const x = await setup(); x.s.confirms.graceMs = 60; await x.del(); const old = x.s, clicked = x.click('删掉'); await moment(); await moment(); expect(x.cards()[0].clicked).toBe(true); x.restart(); await x.s.reconcile(); expect(x.cards()).toHaveLength(1); expect(x.cards()[0].clicked).toBeUndefined(); await old.confirms.undo(x.cards()[0].id); await clicked; expect(x.t()).toBeDefined()
+    const x = await setup(); x.s.confirms.graceMs = WAITS; await x.del(); const old = x.s, clicked = x.click('删掉'); await moment(); await moment(); expect(x.cards()[0].clicked).toBe(true); x.restart(); await x.s.reconcile(); expect(x.cards()).toHaveLength(1); expect(x.cards()[0].clicked).toBeUndefined(); await old.confirms.undo(x.cards()[0].id); await clicked; expect(x.t()).toBeDefined()
   })
 })
 

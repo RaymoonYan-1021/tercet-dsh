@@ -129,7 +129,7 @@ describe('摆着的时候事情变了', () => {
     const y = await room(c); await y.type('coord', c.say); await c.call(y, c.say); await y.s.setBudgetCap('p', 1_000_000); expect(y.cards()).toEqual([]); expect(y.done().at(-1)!.line).toContain('它的上限已经是这个数了')
   })
   it('点了以后、还没动手的那几秒里变了，也不办：卡片还在，照现在的写', async () => {
-    const c = CASES.写回, x = await room(c); x.s.confirms.graceMs = 80; await x.type('coord', c.say); await c.call(x, c.say); const clicked = x.click('写回'); await moment(); await moment(); await CHANGES['同一版换了文件清单'](x); expect((await clicked).body.error).toContain('卡片上写的刚变过'); expect(wrote).toEqual([]); expect(x.cards()[0].lines).toEqual([{ label: '删掉', text: '别的.txt' }]); expect(x.cards()[0].clicked).toBeUndefined()
+    const c = CASES.写回, x = await room(c); x.s.confirms.graceMs = 1500; await x.type('coord', c.say); await c.call(x, c.say); const clicked = x.click('写回'); await moment(); await moment(); await CHANGES['同一版换了文件清单'](x); expect((await clicked).body.error).toContain('卡片上写的刚变过'); expect(wrote).toEqual([]); expect(x.cards()[0].lines).toEqual([{ label: '删掉', text: '别的.txt' }]); expect(x.cards()[0].clicked).toBeUndefined()
   })
   it('没带上看到的是哪一份的，不算；点“不办”不用对', async () => {
     const c = CASES.加预算, x = await room(c); await x.type('coord', c.say); await c.call(x, c.say); const { id } = x.cards()[0]; for (const saw of [undefined, '', 'x']) expect((await x.post('confirm', { id, pick: c.yes, saw })).body.error).toContain('卡片上写的刚变过'); expect(c.did(x)).toBe(false); expect((await x.post('confirm', { id, pick: c.no })).status).toBe(200)

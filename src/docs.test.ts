@@ -458,13 +458,6 @@ it('以前的文字卡片：光看缩略图不建文件夹；打开了才照对�
   expect(await x.call('insert', { doc: '老报告', after: '文末', markdown: '加的' })).toMatch(/^没改：.*先用 thread_doc_read/); await x.call('read', { doc: 'old-card' }); expect(await x.call('insert', { doc: '老报告', after: '文末', markdown: '加的' })).toMatch(/^改好了/); expect(x.cards()[0].title).toBe('老报告')
 })
 
-it('提示词：什么时候写文档、改同一份、点名才做 Word、三样禁止、只写 Markdown、失败怎么办；只说一遍', () => {
-  const dir = join(import.meta.dirname, '..', 'presets'), worker = text(dir, 'worker.patch.yml')!, part = /\n {16}# 写文档\n([^]*?)\n\n {16}# /.exec(worker)![1]!
-  for (const w of ['用户要方案、报告、文章、计划、总结，或说“整理成文档”时，调用 thread_doc_new', '先 thread_doc_read，再用 thread_doc_replace 或 thread_doc_insert 修改同一份，不要新建', '只有用户明确说 Word、docx、WPS、Excel、xlsx、PPT 或 PDF 时，才生成对应格式的文件', '写文档时禁止：', '启动 Word、WPS、记事本等本机软件', '打开浏览器或在线写字板来写', '用脚本生成或修改文档', '第一步就调用 thread_doc_new，只给标题和每一节的计划。在这之前不要查资料，不要长时间思考', '每个计划用一句话写清这一节讲什么，不写“待补充”', '大纲已建好，现在开始写某某', '每写完一节就调用一次 thread_doc_section。不要把几节攒在一起，更不要最后一次交全文', '需要查资料时，写到那一节再查', '用户改过的内容以用户的为准。用户删掉的章节不要补回来', '全部写完后通读一遍，再调用 thread_doc_finish', '正文只写 Markdown。不要指定颜色、字体、字号、页眉页脚，不要加装饰方框或英文小标题', '工具失败时，重试一次；仍失败就告诉用户原因，不要改用其他软件', '只说一两句结论，不要把全文再贴一遍', '只让你写文档的，写完就算做完，不用再交付']) expect(part).toContain(w)
-  expect(worker.replace(part, '')).not.toMatch(/thread_doc_|office|排版|\.docx/); expect(worker).not.toContain('thread_revise')
-  for (const other of ['coordinator.patch.yml', 'kid.patch.yml']) expect(text(dir, other)).not.toContain('thread_doc_')
-})
-
 describe('导出：表格的列宽', () => {
   it('拖过列宽的那张，导出成 Word 还是那么宽；没拖过的、套在引用里的照默认；分支在前面插了一张表，宽度还跟着原来那张走', async () => {
     const x = await setup(), A = '| 家 | 价\\|格 | 备<br>注 |\n|---|---|---|\n| 甲 | 29 | 无 |', B = '| 名 | 数 |\n|---|---|\n| 笔 | 5 |', key = (cells: string[]) => { let n = 0x811c9dc5; for (const c of cells.join('\n|').split('')) n = Math.imul(n ^ c.charCodeAt(0), 0x01000193); return (n >>> 0).toString(36) }

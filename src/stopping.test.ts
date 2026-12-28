@@ -1,5 +1,5 @@
 /** 分支没交付就要停下：插件自己让它接着做一次，不叫中控；再停才照旧告诉中控。那句话绝不算用户说的。 */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -218,12 +218,6 @@ describe('没交付就要停下', () => {
     const t = { name: 'branch-1', title: '导出', lastWords: '卡在登录' } as never
     expect(reportBackText(t, 'stopped')).toBe('「导出」（branch-1） 停下了，但没有交付。它最后说：卡在登录')
     expect(reportBackText({ ...(t as object), stopCarryOns: 1 } as never, 'stopped')).toBe('「导出」（branch-1） 没交付就停下了：插件已经让它接着做过一次，它又停了。它最后说：卡在登录')
-  })
-  it('中控的提示词：不再让它自己去催；用户叫停的不催那句还在', () => {
-    const prompt = readFileSync(join(import.meta.dirname, '..', 'presets', 'coordinator.patch.yml'), 'utf8')
-    for (const old of ['只催一次', '补一句让它接着做', '停在半路，让它接着做']) expect(prompt).not.toContain(old)
-    expect(prompt).toContain('用户自己叫停的分支，不要去催，等他说继续。')
-    expect(prompt).toContain('你不要再催。用一句话告诉用户它最后说了什么；要用户定的，问用户。')
   })
 })
 

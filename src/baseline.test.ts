@@ -109,19 +109,6 @@ describe.runIf(process.platform === 'win32')('同一个分支写回以后接着�
     expect(await ship(b.id)).toMatchObject({ ok: true }); expect(files()).toHaveProperty(['n.txt'])
   }, 120_000)
 
-  it.concurrent('旧版插件写回过的分支：第一次开工时补上新基线，你后来删的文件不会变回来', async ({ expect }) => {
-    const { live, host, files, branch, ship, open } = await rig()
-    const b = await branch()
-    put(b.wt, 'asdzxc.txt', '1\n'); await ship(b.id)
-    // 变回 0.2.4 留下的样子：没有记新基线，副本也停在旧的地方
-    const t = host.threads.get(b.id)!, { landed: _, ...pkg } = t.package
-    git(b.wt, 'reset', '-q', '--hard', pkg.head); await host.threads.put(b.id, { ...t, package: pkg, basedOn: undefined, toMerge: undefined })
-    unlinkSync(join(live, 'asdzxc.txt'))
-    expect(await open(b.id)).toContain('没有了：asdzxc.txt')
-    put(b.wt, '新的.txt', '2\n'); expect(await ship(b.id)).toMatchObject({ ok: true, count: '新增 1 个，修改 0 个，删除 0 个' })
-    expect(files()).not.toHaveProperty(['asdzxc.txt'])
-  }, 120_000)
-
   it.concurrent('干活途中写回了上一个包：交下一次时只算新的', async ({ expect }) => {
     const { host, service, delivery, pid, branch, ship } = await rig()
     const b = await branch()

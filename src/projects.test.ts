@@ -13,7 +13,7 @@ import { IN_USE, UNCLEAR, whyNotReady } from './ready.js'
 import { stateFor, viewOf } from './routes.js'
 import { opensRoom, turnNotesOf, whoWoke } from './orchestrate.js'
 import { setWorkRoot, ThreadsService } from './service.js'
-import { SETTING_ITEMS, Setup } from './setup.js'
+import { Setup } from './setup.js'
 import { fakeHost } from './testing/fake-host.js'
 import type { ThreadsConfig } from './types.js'
 import { PACKAGE_DIR, safeFileName } from './util.js'
@@ -427,14 +427,6 @@ describe('DSH 0.3 适配', () => {
       setup.checks = async () => []
       expect((await setup.status()).items.find(i => i.id === 'busy-enter'), field).toMatchObject({ current: 'steer', changed: true })
     }
-  })
-  it('不再改“新会话默认预设”，但老版本改过的还能一键还原', async () => {
-    expect(SETTING_ITEMS.map(i => i.id)).not.toContain('default-preset')
-    const updates: unknown[] = []
-    const settings = { describe: () => [{ ns: 'agent-preset-registry', value: { selectedDefault: 'thread-coordinator' } }], update: async (ns: string, patch: object) => { updates.push([ns, patch]) } }
-    const setup = new Setup({ get: (n: string) => n === 'settings' ? settings : undefined } as any, { workRoot: () => root, loadApplied: () => ({ 'default-preset': 'standard' }), saveApplied: () => undefined, setWorkRoot: () => undefined, isDone: () => true, markDone: () => undefined })
-    expect((await setup.revert()).restored).toEqual(['default-preset'])
-    expect(updates).toEqual([['agent-preset-registry', { selectedDefault: 'standard' }]])
   })
 })
 

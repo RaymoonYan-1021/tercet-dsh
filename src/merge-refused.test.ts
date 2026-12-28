@@ -465,19 +465,18 @@ describe.runIf(process.platform === 'win32')('检查命令不占着项目的锁�
 })
 
 describe.runIf(process.platform === 'win32')('合到一半 DSH 被关掉', () => {
-  /** 从哪一刻起什么都做不了（git、检查命令、改登记都不成）。left：重开时登记里剩下的是哪种记号。 */
-  const KILLS: Array<Kill & { at: string; left: '' | 'moving' | 'mergedAhead'; check?: string; dropCheck?: boolean }> = [
-    { at: '刚记下试过了、还没同步', left: '', dies: argv => argv.includes('symbolic-ref') },
-    { at: '同步主线到一半', left: '', dies: argv => argv.includes('commit') && argv.some(a => a.startsWith('同步：')) },
-    { at: '在库里试合的时候', left: '', dies: argv => argv.includes('merge-tree') },
+  const CLICK = '再点一次写回', AGAIN = '中控让它重新出包'
+  /** 从哪一刻起什么都做不了（git、检查命令、改登记都不成）。left：重开时登记里剩下的是哪种记号。only：只接这一种后续，记号一样的几种断法走的是同一条路。 */
+  const KILLS: Array<Kill & { at: string; only?: string; left: '' | 'moving' | 'mergedAhead'; check?: string; dropCheck?: boolean }> = [
+    { at: '同步主线到一半', only: CLICK, left: '', dies: argv => argv.includes('commit') && argv.some(a => a.startsWith('同步：')) },
+    { at: '在库里试合的时候', only: AGAIN, left: '', dies: argv => argv.includes('merge-tree') },
     { at: '合到一半（文件换了一些）', left: 'moving', dies: argv => argv.includes('--no-edit'), half: true },
-    { at: '刚合完、还没记上', left: 'moving', dies: (argv, _wt, seen) => seen.merged && !argv.includes('--no-edit') },
+    { at: '刚合完、还没记上', only: CLICK, left: 'moving', dies: (argv, _wt, seen) => seen.merged && !argv.includes('--no-edit') },
     { at: '合好记上了、检查命令正跑着', left: 'mergedAhead', check: 'Write-Output ok', dies: argv => argv.includes('Write-Output ok') },
-    { at: '检查过了、打包的时候', left: 'mergedAhead', dies: argv => argv.includes('archive') },
-    { at: '包出好了、还没记下', left: 'mergedAhead', dies: () => false, record: true },
-    { at: '检查没过、正把副本往回放', left: 'moving', check: 'if (Test-Path mine.txt) { exit 1 }', dropCheck: true, dies: (argv, wt) => argv.includes('reset') && argv.includes(`--work-tree=${wt}`) },
+    { at: '包出好了、还没记下', only: CLICK, left: 'mergedAhead', dies: () => false, record: true },
+    { at: '检查没过、正把副本往回放', only: AGAIN, left: 'moving', check: 'if (Test-Path mine.txt) { exit 1 }', dropCheck: true, dies: (argv, wt) => argv.includes('reset') && argv.includes(`--work-tree=${wt}`) },
   ]
-  for (const kill of KILLS) for (const next of ['再点一次写回', '中控让它重新出包'] as const) it.concurrent(`${kill.at}，重开以后${next}：手上那一版和副本对得上，包里有没验证过的合并就一定写明；最后都写得回去`, async ({ expect }) => {
+  for (const kill of KILLS) for (const next of kill.only ? [kill.only] : [CLICK, AGAIN]) it.concurrent(`${kill.at}，重开以后${next}：手上那一版和副本对得上，包里有没验证过的合并就一定写明；最后都写得回去`, async ({ expect }) => {
     const r0 = await rig({ check: kill.check }), { live, host, pid, mergeable, copy, rec, click } = r0
     const b = await mergeable()
     // 重开 DSH：手上还是原来那一版，包还在；项目一个字没动；登记里剩下的记号是预料中的那一种
@@ -487,7 +486,7 @@ describe.runIf(process.platform === 'win32')('合到一半 DSH 被关掉', () =>
     expect([rec(b.id).moving ? 'moving' : '', rec(b.id).mergedAhead ? 'mergedAhead' : ''].filter(Boolean).join()).toBe(kill.left)
     expect(tree(live)).toMatchObject({ 'doc.txt': YOURS, 'mine.txt': '我加的\n' })
     // 用户再做一件事
-    if (next === '再点一次写回') {
+    if (next === CLICK) {
       const r = await click(b.id, 'Apply', again.service)
       // 合好了只差出包的接着做完；别的放回原样、照旧算撞车，不会自己再合一遍
       expect(Boolean(r.merged)).toBe(kill.left === 'mergedAhead'); expect(rec(b.id).status).toBe(kill.left === 'mergedAhead' ? 'packaged' : 'conflict')

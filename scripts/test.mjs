@@ -1,5 +1,5 @@
 // 跑测试：给一个临时的数据目录，绝不碰这台电脑上 DSH 真正的数据。后面可以跟 vitest 的参数
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,7 +20,19 @@ try {
 if (process.platform === 'win32') spawnSync('chcp.com', ['65001'], { stdio: ['inherit', 'ignore', 'ignore'] })
 const root = join(import.meta.dirname, '..'), temp = mkdtempSync(join(TEMP, PREFIX))
 for (const d of ['local', 'home']) mkdirSync(join(temp, d))
-const r = spawnSync(process.execPath, [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', ...process.argv.slice(2)], { cwd: root, stdio: 'inherit', env: { ...process.env, TEMP, TMP: TEMP, LOCALAPPDATA: join(temp, 'local'), DSH_HOME: join(temp, 'home') } })
+/**
+ * GitHub 上完整的日志要登录才看得到，它自己又只列得出指得到某一行的报错：没过就把最后几十行也挂出来，谁都看得到原因。
+ * 挂成“警告”：报错一次最多列 10 条，会被挤掉。在自己电脑上照旧直接显示，什么都不多做。
+ */
+const GITHUB = process.env.GITHUB_ACTIONS === 'true'
+let tail = ''
+const child = spawn(process.execPath, [join(root, 'node_modules', 'vitest', 'vitest.mjs'), 'run', ...process.argv.slice(2)], { cwd: root, stdio: GITHUB ? ['inherit', 'pipe', 'pipe'] : 'inherit', env: { ...process.env, TEMP, TMP: TEMP, LOCALAPPDATA: join(temp, 'local'), DSH_HOME: join(temp, 'home') } })
+for (const out of [child.stdout, child.stderr]) out?.setEncoding('utf8').on('data', (text) => { process.stdout.write(text); tail = (tail + text).slice(-40_000) })
+const code = await new Promise((done) => { child.on('error', (error) => { console.error(error); done(1) }); child.on('close', (status, signal) => { if (signal) tail += `\n测试进程被强行结束了：${signal}`; done(status ?? 1) }) })
+if (GITHUB && code) {
+  const lines = tail.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(line => line.trim() && !line.startsWith('::')).slice(-60)
+  console.log(`\n::warning title=没过的话先看这里（最后几十行）::${lines.join('\n').slice(-6000).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`)
+}
 // 用完就清：不清的话每跑一次就在系统临时目录留一个文件夹
 remove(temp)
-process.exit(r.status ?? 1)
+process.exitCode = code

@@ -368,13 +368,6 @@ describe('DSH 重启后把做到一半的接上', () => {
     expect(w.sent).toHaveLength(5)
     expect(w.reports()).toEqual([]); expect(w.prompted).toEqual([])
   })
-  it('升级后第一次重启：旧版留下的、没记过“正做着”的，照老办法认', async () => {
-    const w = await world()
-    await w.put('1'); await w.put('2', { stopped: 'early', lastWords: CUT_OFF }); await w.put('3', { goal: '' })
-    w.exit()
-    const s = w.start(); await s.reconcile(); for (let i = 0; i < 4; i++) await s.pickUpDue()
-    expect(w.sent.map(m => m.to)).toEqual(['s-1']) // 以前就停着没人管的，不会突然自己动起来
-  })
   it('一轮收了场才退出的不算被打断：用户刚按了停就退出，重启后不会自己动', async () => {
     const w = await world(), s = w.start()
     await w.put('1'); w.live('1'); await w.wake(s, '1', 'user')

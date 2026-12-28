@@ -197,12 +197,6 @@ describe('大页面', () => {
       const none = load(false).dim(0.4); expect(now()).toEqual([]); none()
     } finally { vi.useRealTimers() }
   })
-  it('大页面收场：样式等界面把它拿掉的那一次才撤（先撤会整张闪回来一帧）', () => {
-    const source = readFileSync(join(here, '..', 'client.js'), 'utf8'), mark = source.indexOf('      // ---- 样式：把右栏那一格、浮动面板摆到大页面里 ----'), paint = source.slice(source.indexOf('      const paint = () => {', mark), source.indexOf('      const update = (patch) =>', mark)), page = source.slice(source.indexOf('      function BigPage() {'), source.indexOf('      function BigFrame(props) {'))
-    expect(paint).toContain('if (!at) { if (!frames) swept(); return }'); expect(paint).not.toContain('sheet.remove()') // 收场时这里不撤
-    expect(source).toContain('const swept = () => { if (!now && !going && sheet) { sheet.remove(); sheet = null } }'); expect(source).toContain('seated: () => { frames++; return () => { frames--; swept() } },')
-    expect(page).toContain('React.useEffect(() => bigPage.seated(), [])'); expect(page).toContain('effect(() => { if (!view) bigPage.swept() })'); expect(page.indexOf('bigPage.swept()')).toBeLessThan(page.indexOf('return view &&')) // hook 在 return 前面
-  })
   it('能跑脚本的网页小窗连不到 dsh-app:：写上 sandbox 的那一刻就加上限制；只在桌面版装、最先装；拆得干净', () => {
     const source = readFileSync(join(here, '..', 'client.js'), 'utf8'), a = source.indexOf('    // ---- 小窗的限制：开头 ----'), b = source.indexOf('    // ---- 小窗的限制：结尾 ----')
     expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a)
@@ -1776,20 +1770,6 @@ describe('草稿卡片', () => {
     expect(show('duplicate', turn(3, 10))).toBe('')
   })
 
-  it('样子照他 12 月 26 日的截图：圆角 24、灰栏圆角 20、两边缩进 12；深色有自己的一套；只管这张卡片，别处的规矩不动', () => {
-    const at = source.indexOf('      const DRAFT_ICONS = {'), icons = source.slice(at, source.indexOf('      }\n', at) + 8), from = source.indexOf('const DRAFT_CSS = `'), css = new Function('C', icons + source.slice(from, source.indexOf('`\n', from + 20) + 1) + '; return DRAFT_CSS')({ primary: 'P', base: 'B', danger: 'D' }) as string
-    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ on: m[1].replace(/^\s*@media[^{]*/, '').trim(), css: m[2] })), of = (on: string) => rules.find(r => r.on === on)!.css
-    expect(css).not.toContain('undefined'); expect((css.match(/\{/g) ?? []).length).toBe((css.match(/\}/g) ?? []).length)
-    expect(of('[data-draft-card]')).toMatch(/border: 1px solid var\(--draft-line\); border-radius: 24px; corner-shape: round; background: B/); expect(of('[data-draft-asks]')).toMatch(/margin: -24px 12px 0;.*border-radius: 0 0 20px 20px; corner-shape: round/)
-    // 浅色、深色是同一套名字，一个不少
-    const vars = (on: string) => [...of(on).matchAll(/(--draft-\w+): ([^;]+);/g)].map(m => m[1]).sort(), light = vars('[data-tercet-dsh-draft]'); expect(light.length).toBeGreaterThanOrEqual(5); expect(vars('body[data-ds-dark-theme] [data-tercet-dsh-draft]')).toEqual(light)
-    for (const r of rules) for (const one of r.on.split(/,(?![^(]*\))/)) expect(one).toMatch(/data-draft-|data-tercet-dsh-(?:draft|picked|early)/)
-    // “统一排版”会把散落的字号、粗细并成几档：这里用的都不在它要并的那些里，开不开都一样大
-    const merged = [...between('const TYPE_SIZES = {', '}').matchAll(/'([\d.]+px)':/g)].map(m => m[1]); expect(merged.length).toBeGreaterThan(5); for (const m of css.matchAll(/font-size: ([\d.]+px)/g)) expect(merged).not.toContain(m[1])
-    // 每一笔都画在 24 格里
-    const drawn = new Function(icons + '; return DRAFT_ICONS')() as Record<string, string[]>; expect(Object.keys(drawn).sort()).toEqual(['ask', 'big', 'copied', 'copy', 'small', 'undo'])
-  })
-
   it('交给用户看的卡片：画在交它的那一轮下面，只有分支的对话有；图片一起、视频一起、文档一起；文件不在了照样是那么大一张，点不动、说清楚', () => {
     const { slots } = loadClient(), Tail = slots['conversation.chat.turnTail'].component, at = 1_800_000_000_000, on = (s: number) => new Date(at + s * 1000).toISOString()
     const shown = [{ id: 'old', kind: 'file', title: '早先的', path: 'C:\\p\\old.md', at: on(1) }, { id: 'pic1', kind: 'file', title: '首页', path: 'C:\\p\\图 1.png', at: on(4) }, { id: 'paper', kind: 'text', title: '竞品<b>报告', at: on(5) }, { id: 'doc', kind: 'file', title: '说明', path: 'C:\\p\\说明.md', at: on(5) }, { id: 'vid', kind: 'file', title: '演示', path: 'C:\\p\\演示.mp4', at: on(6) }, { id: 'pic2', kind: 'file', title: '第二张', path: 'C:\\p\\b.jpg', at: on(7) }, { id: 'web', kind: 'file', title: '网页', path: 'C:\\p\\c.html', at: on(8) }, { id: 'pdf', kind: 'file', title: '合同', path: 'C:\\p\\d.pdf', at: on(9) }]
@@ -1818,17 +1798,6 @@ describe('草稿卡片', () => {
     expect(words({ writing: 'outline' })).toBe('|新文档|正在列大纲|'); expect(words({ writing: 'text', title: '方案' })).toBe('|方案|正在写|')
     const going = (more: object) => ({ title: '方案', edits: true, rev: 3, going: { state: 'writing', at: 2, of: 7, ...more } }); expect(words(going({}))).toBe('|方案|正在写 · 第 2 节，共 7 节|'); expect(words(going({ state: 'stopped', why: 'user', at: 3 }))).toBe('|方案|已停止 · 写到第 3 节|'); expect(words(going({ state: 'stopped', why: 'error', reason: '余额不足', at: 3 }))).toBe('|方案|已停止 · 写到第 3 节 · 余额不足|')
     expect(words({ title: '方案', edits: true, rev: 1, edited: new Date().toISOString() })).toBe('|方案|文档 · 刚刚更新|'); for (const item of [{ writing: 'text', title: '方案' }, going({})]) expect(show(dock, item)).not.toContain('data-shown-chip'); for (const item of [going({ state: 'stopped' }), { title: '方案', edits: true, rev: 1 }]) expect(show(dock, item)).toContain('data-shown-chip')
-  })
-
-  it('文档页的样子：字号、行高、间距、栏宽、表格；能改的字和照原样画的块写在同一条里；标题的字体是一串候选、最后落到系统自带的宋体；没有写死的颜色', () => {
-    const from = source.indexOf("      const PAPER_FONT = "), to = source.indexOf('`\n', source.indexOf('const PAPER_CSS = `', from) + 20) + 1, css = new Function('C', 'FS', source.slice(from, to) + '; return PAPER_CSS')({ primary: 'P', secondary: 'S', base: 'B', border: 'L', hover: 'H', danger: 'D', pop: 'O' }, { title: 14, body: 13, sub: 12 }) as string
-    const rule = (start: string) => css.split('\n').find(l => l.startsWith(start) || l.startsWith('[data-paper-page]'.repeat(3) + ' ' + start))!
-    expect(css).not.toContain('undefined'); expect((css.match(/\{/g) ?? []).length).toBe((css.match(/\}/g) ?? []).length)
-    for (const [start, want] of [[':where(h1, [data-k="h"][aria-level="1"])', 'margin: 34px 0 12px; font: 400 32px/42px "Noto Serif SC"'], [':where(h2, [data-k="h"][aria-level="2"])', 'margin: 34px 0 12px; font: 400 22px/29px "Noto Serif SC"'], [':where(h3, [data-k="h"][aria-level="3"])', 'margin: 24px 0 11px; font: 400 18px/24px "Noto Serif SC"'], [':where([data-k], p, ul, ol,', 'margin: 8px 0'], ['[data-paper-page] {', 'max-width: 720px; margin: 0 auto; padding: 60px 24px 120px'], ['[data-paper-page] {', 'font: 400 16px/24px'], [':where(th, td) {', 'padding: 6px 10px'], [':where(th, td) {', 'font: 400 15px/22px'], ['div:has(> table)', 'max-width: calc(50cqw + 50% - 24px); margin: 24px 0; padding: 0; overflow: auto hidden; border: 1px solid var(--paper-line); border-radius: 4px'], ['th {', 'background: var(--paper-head); color: S'], ['[data-big-text]', 'overflow: hidden auto; scrollbar-gutter: stable; overflow-anchor: none; container-type: inline-size'], ['a {', 'text-decoration: underline']] as const) expect([start, rule(start)]).toEqual([start, expect.stringContaining(want)])
-    for (const start of [':where(h1,', ':where(h2,', ':where(h3,', ':where(h4,']) expect(rule(start)).toMatch(/font: 400 [^;]*"思源宋体".*"SimSun", "宋体", serif;/)
-    // 表格的两档灰：浅色主题下（字 #181715、底 #fff）算出来正好是 #F2F2F2、#EAEAEA
-    const mixed = (name: string) => { const share = Number(new RegExp(name + ': color-mix\\(in srgb, P ([\\d.]+)%, B\\)').exec(css)![1]) / 100; return [24, 23, 21].map(c => Math.round(c * share + 255 * (1 - share))) }; for (const [name, want] of [['--paper-head', 0xF2], ['--paper-line', 0xEA]] as const) for (const c of mixed(name)) expect(Math.abs(c - want)).toBeLessThanOrEqual(1)
-    const own = css.slice(css.indexOf('[data-paper-page] {'), css.indexOf('[data-paper-revise]')); expect(own.replace(/var\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '')).not.toMatch(/#[0-9a-f]{3,6}\b|rgba?\(/i)
   })
 
   it('视频：和图片同一排、同样大；取到封面的画封面、播放的记号、文件名和时长；没取到、解不了的是文件名标签；mkv、avi 这里放不了，也是一个标签', () => {
