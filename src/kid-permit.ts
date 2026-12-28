@@ -325,7 +325,7 @@ export class KidPermit {
     return this.choices(now, [
       ...room ? [{ label: `先派放得下的 ${room} 个`, count: room }] : [],
       // 调到顶也放不下的，不请他去调
-      ...want + 1 <= Math.max(...CAP_CHOICES) ? [{ label: alone ? `上限调高了，派 ${want} 个` : `有空位了，派 ${want} 个`, description: `先去「项目设置 → 通用」把“这个项目同时最多几个 Agent 在干活”调高${alone ? '' : '，或者等别的分支、帮手做完'}，再回来点这个` }] : [],
+      ...want + 1 <= Math.max(...CAP_CHOICES) ? [{ label: alone ? `上限调高了，派 ${want} 个` : `有空位了，派 ${want} 个`, description: `先去「项目设置 → 通用」把“最多几个一起干活”调高${alone ? '' : '，或者等别的分支、帮手做完'}，再回来点这个` }] : [],
       none,
     ])
   }

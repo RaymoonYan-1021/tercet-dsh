@@ -8731,11 +8731,11 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         }
         return h(React.Fragment, null,
           h('button', { ref: button, type: 'button', disabled: props.disabled, 'aria-label': props.label + '：' + props.text, 'aria-haspopup': 'menu', 'aria-expanded': Boolean(at), onClick: toggle,
-            style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 8, width: FIELD_WIDTH, height: 32, padding: '0 10px', boxSizing: 'border-box', border: 'none', borderRadius: 8, background: C.hover, color: props.disabled ? C.secondary : C.primary, fontSize: FS.title, fontFamily: 'inherit', textAlign: 'left', cursor: props.disabled ? 'default' : 'pointer' } },
+            style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 8, width: props.width || FIELD_WIDTH, height: 32, padding: '0 10px', boxSizing: 'border-box', border: 'none', borderRadius: 8, background: C.hover, color: props.disabled ? C.secondary : C.primary, fontSize: FS.title, fontFamily: 'inherit', textAlign: 'left', cursor: props.disabled ? 'default' : 'pointer' } },
           h('span', { style: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, props.text),
           h('span', { style: { flex: '1 0 auto', color: C.secondary, whiteSpace: 'nowrap' } }, props.hint || ''),
           !props.disabled && Svg({ size: 14, stroke: 2, style: { color: C.secondary } }, h('path', { d: 'M6 9l6 6 6-6' }))),
-          at && h(ItemMenu, { at, label: props.label, items: props.items, minWidth: FIELD_WIDTH, keep: (el) => Boolean(button.current && button.current.contains(el)), onClose: () => setAt(null) }))
+          at && h(ItemMenu, { at, label: props.label, items: props.items, minWidth: props.width || FIELD_WIDTH, keep: (el) => Boolean(button.current && button.current.contains(el)), onClose: () => setAt(null) }))
       }
 
       const PICK_ACROSS = 8, PICK_ROW = 30, PICK_GAP = 2, PICK_TALLEST = 288
@@ -8839,8 +8839,26 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const PICKED = 'var(--dsw-alias-interactive-bg-active, rgba(127,127,127,0.16))'
 
       const RULES_MAX = 16000
-      const AGENTS_LABEL = '这个项目同时最多几个 Agent 在干活', KIDS_LABEL = '没说派几个时，最多派几个子 Agent', KIDS_FREE_LABEL = '分支自己定要不要派子 Agent'
-      /** 「项目设置」的“通用”页：名字和图标、项目指令、中控的思考强度、分支默认模型、子 Agent 的模型、同时最多几个 Agent、没说派几个时最多派几个、分支自己定不定要不要派。都是改了就存，没有另外的保存按钮。 */
+      /** “通用”页：左边那一列写是谁（项目、中控、分支、子 Agent、输入框），右边是它的几行，中间一条细线隔开。尺寸是照用户选定的那张图来的，改之前先问。 */
+      const WHO_WIDTH = 136, PART_FIELD = 240
+      /** 一块。low：第一行下面还有一行小字，左边的字和那一行的头一排字齐；不是的，和那一行居中。窄了放不下，左边的字自己占一行。 */
+      const Part = (props) => h('section', { 'aria-label': props.who, style: { display: 'flex', flexWrap: 'wrap', rowGap: 4, padding: props.first ? '6px 0 20px' : '20px 0', borderTop: props.first ? 'none' : '1px solid ' + C.border } },
+        h('span', { 'aria-hidden': true, style: { flex: '0 0 ' + WHO_WIDTH + 'px', fontSize: FS.title, lineHeight: props.low ? '20px' : '32px', fontWeight: 600, color: C.primary } }, props.who),
+        h('div', { style: { flex: '1 1 340px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 } }, props.children))
+      /** 一块里的一行：左边是哪一样（和它底下一句小字），右边是能改的那一块。more：鼠标停在字上才看得到的补充。 */
+      const PartLine = (props) => h('div', { style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 16px', minHeight: 32 } },
+        h('div', { title: props.more, style: { flex: '1 1 160px', minWidth: 0 } },
+          h('div', { style: { display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '0 8px', fontSize: FS.title, lineHeight: '20px', color: C.primary } }, props.label, props.beside),
+          props.hint && h('div', { style: { fontSize: FS.sub, lineHeight: '18px', color: C.secondary } }, props.hint)),
+        props.children)
+      /** 两样里选中的那一样的底色：浅色里是白的，深色里要比底下那条亮，和窗口同色的话反而像是没选中。 */
+      const CHOSEN = 'light-dark(var(--dsw-alias-bg-layer-1, #fff), var(--dsw-alias-interactive-bg-active, rgba(255,255,255,0.14)))'
+      /** 两样里选一样，两样都看得见。 */
+      const TwoWays = (props) => h('div', { role: 'radiogroup', 'aria-label': props.label, style: { flex: 'none', display: 'flex', width: PART_FIELD, height: 32, padding: 2, boxSizing: 'border-box', borderRadius: 8, background: C.hover } }, ...props.ways.map(([value, words]) => h('button', {
+        key: words, type: 'button', role: 'radio', 'aria-checked': value === props.value, tabIndex: value === props.value ? 0 : -1, onClick: () => { if (value !== props.value) props.onChange(value) },
+        onKeyDown: (e) => { if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return; e.preventDefault(); const next = e.currentTarget.nextElementSibling || e.currentTarget.previousElementSibling; next.focus(); next.click() },
+        style: { flex: 1, minWidth: 0, padding: 0, border: 'none', borderRadius: 6, background: value === props.value ? CHOSEN : 'transparent', boxShadow: value === props.value ? '0 1px 2px rgba(0,0,0,0.12)' : 'none', color: value === props.value ? C.primary : C.secondary, fontSize: FS.title, fontFamily: 'inherit', whiteSpace: 'nowrap', cursor: 'pointer' } }, words)))
+      /** 「项目设置」的“通用”页，按管的是谁分成五块。都是改了就存，没有另外的保存按钮。 */
       function GeneralPage(props) {
         const { project, refresh } = props
         const [data, setData] = React.useState(null)
@@ -8905,12 +8923,11 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         }
         // 卡片离按钮外面那条灰底 3px，左边和按钮对齐
         const pickIcon = () => { if (picking) { setPicking(null); return } const b = iconButton.current.getBoundingClientRect(); setPicking({ left: b.left - 1, right: b.right, top: b.top - 2, bottom: b.bottom + 2 }) }
-        const title = setHeading('通用')
-        if (!data) return h(React.Fragment, null, title, h('div', { style: { marginTop: 12, fontSize: FS.body, color: error ? C.danger : C.secondary } }, error || '正在读取…'))
+        if (!data) return h('div', { style: { marginTop: 6, fontSize: FS.body, color: error ? C.danger : C.secondary } }, error || '正在读取…')
 
         const agents = data.agents, kids = data.kids, co = data.coordinator, coName = effortName(co.effort, co.efforts), down = (list) => [...list].reverse()
         /** 选模型的一行，分支的和子 Agent 的一样画。key 存在哪一项；none 没选时怎么写；free 选了模型、没选强度时怎么写：菜单里是 label 和 hint（没写 hint 就写这个模型默认是哪一档），灰底那一条上是 text。 */
-        const modelLine = ({ key, label, hint, none, free }) => {
+        const modelLine = ({ key, who, more, none, free }) => {
           const chosen = data[key], group = chosen && data.groups.find(g => g.id === chosen.provider), model = group && group.models.find(m => m.id === chosen.model), efforts = (model && model.reasoning && model.reasoning.efforts) || []
           const set = (m) => { void save({ [key]: m }) }
           // 换模型时，原来定的强度新模型也有就留着，没有就回到没选强度
@@ -8924,50 +8941,54 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
               { key: 'auto', label: free.label, hint: free.hint || effortName(model.reasoning.defaultEffort, efforts), checked: !chosen.reasoningEffort, onClick: () => set({ provider: chosen.provider, model: chosen.model }) },
               ...down(efforts).map(e => ({ key: e.id, label: effortName(e.id, efforts), checked: chosen.reasoningEffort === e.id, onClick: () => set({ provider: chosen.provider, model: chosen.model, reasoningEffort: e.id }) }))] }] : [],
           ]
-          return h(SetLine, { label, hint, beside: chosen && h('button', { type: 'button', onClick: () => set(null), style: { padding: 0, border: 'none', background: 'transparent', color: C.secondary, fontSize: FS.title, lineHeight: '20px', fontFamily: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' } }, '使用默认值') },
+          return h(PartLine, { label: '模型', more, beside: chosen && h('button', { type: 'button', onClick: () => set(null), style: { padding: 0, border: 'none', background: 'transparent', color: C.secondary, fontSize: FS.title, lineHeight: '20px', fontFamily: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3, cursor: 'pointer' } }, '使用默认值') },
             data.groups.length
-              ? h(SetSelect, { label, text: chosen ? (model && model.name) || chosen.model : none.label, hint: !chosen ? none.hint : !model ? '现在用不了' : efforts.length > 1 ? (chosen.reasoningEffort ? effortName(chosen.reasoningEffort, efforts) : free.text) : '', items: items() })
-              : h(SetSelect, { label, disabled: true, text: '读不到模型清单', items: [] }))
+              ? h(SetSelect, { label: who + '的模型', width: PART_FIELD, text: chosen ? (model && model.name) || chosen.model : none.label, hint: !chosen ? none.hint : !model ? '现在用不了' : efforts.length > 1 ? (chosen.reasoningEffort ? effortName(chosen.reasoningEffort, efforts) : free.text) : '', items: items() })
+              : h(SetSelect, { label: who + '的模型', width: PART_FIELD, disabled: true, text: '读不到模型清单', items: [] }))
         }
         const box = { border: 'none', background: C.hover, borderRadius: 8 }, color = iconColorOf(data.iconColor)
-        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 20 } },
-          title,
-          h(SetLine, { label: '名称和图标' },
-            h('div', { style: { ...box, flex: 'none', display: 'flex', alignItems: 'center', gap: 4, width: FIELD_WIDTH, height: 32, padding: '0 10px 0 3px', boxSizing: 'border-box' } },
+        return h('div', null,
+          h(Part, { who: '项目', first: true },
+          h(PartLine, { label: '名称和图标' },
+            h('div', { style: { ...box, flex: 'none', display: 'flex', alignItems: 'center', gap: 4, width: PART_FIELD, height: 32, padding: '0 10px 0 3px', boxSizing: 'border-box' } },
               h('button', { ref: iconButton, type: 'button', title: '换图标和颜色', 'aria-label': '换图标和颜色', 'aria-haspopup': 'dialog', 'aria-expanded': Boolean(picking), onClick: pickIcon, style: { flex: 'none', width: 26, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0, border: 'none', borderRadius: 6, background: color ? 'color-mix(in srgb, ' + color + ' 12%, transparent)' : PICKED, color: color || C.primary, cursor: 'pointer' } }, h(ProjectIcon, { id: data.icon, size: 18 })),
               h('input', { value: name, maxLength: 80, spellCheck: false, 'aria-label': '项目名', onChange: (e) => setName(e.target.value), onBlur: () => { void rename() },
                 onKeyDown: (e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); if (e.key === 'Escape' && name !== project.name) { e.preventDefault(); e.stopPropagation(); setName(project.name) } },
                 style: { flex: 1, minWidth: 0, height: 32, padding: '0 6px', border: 'none', outline: 'none', background: 'transparent', color: C.primary, fontSize: FS.title, fontFamily: 'inherit' } }))),
           picking && h(IconPicker, { at: picking, icon: iconOf(data.icon) ? data.icon : '', color: color ? data.iconColor : '', keep: (el) => Boolean(iconButton.current && iconButton.current.contains(el)), onClose: () => setPicking(null), onPick: pickLook }),
-          h('div', { style: { display: 'flex', flexDirection: 'column' } },
-            h('span', { style: { fontSize: FS.title, lineHeight: '20px', color: C.primary } }, '项目指令'),
-            h('span', { style: { fontSize: FS.body, lineHeight: '20px', color: C.secondary } }, '写给这个项目的规矩，一行一条。中控和每个分支都会读到并照着做。'),
+          h('div', { style: { display: 'flex', flexDirection: 'column', marginTop: 2 } },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '0 16px' } },
+              h('div', { style: { flex: '0 1 auto' } },
+                h('div', { style: { fontSize: FS.title, lineHeight: '20px', color: C.primary } }, '项目指令'),
+                h('div', { style: { fontSize: FS.sub, lineHeight: '18px', color: C.secondary } }, '一行一条，中控和每个分支都会照着做。')),
+              // 存了没有、快写满了，有话才说。放在这一行的右边：本来就空着，出来时别的都不动
+              h('div', { style: { flex: '1 1 200px', minWidth: 0, marginBottom: undo ? -2 : 0 /* “撤销”那个按钮高 20，这行字高 18 */, display: 'flex', justifyContent: 'flex-end', gap: 12, fontSize: FS.sub, lineHeight: '18px', color: C.secondary, textAlign: 'right' } },
+                h(SavedNote, { note, bad: note.startsWith('项目指令没'), onUndo: undo && undoRules, idle: rules.current.saved !== null && text !== rules.current.saved ? '点别处就保存' : '' }),
+                text.length > RULES_MAX * 0.8 && h('span', { style: { flex: 'none', fontVariantNumeric: 'tabular-nums' } }, text.length.toLocaleString('en-US') + ' / ' + RULES_MAX.toLocaleString('en-US')))),
             h('textarea', { ref: area, value: text, maxLength: RULES_MAX, spellCheck: false, 'aria-label': '项目指令', placeholder: '例如：代码注释都用中文写。',
               onChange: (e) => { rules.current.text = e.target.value; setText(e.target.value); setNote(''); setUndo('') },
               // 切到别的窗口去抄东西时光标还在这里，不算写完
               onBlur: () => { if (document.activeElement !== area.current) void saveRules() },
               onKeyDown: (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); void saveRules() } },
-              style: { ...box, borderRadius: 10, marginTop: 10, minHeight: 120, maxHeight: '40vh', resize: 'vertical', padding: '9px 12px', boxSizing: 'border-box', outline: 'none', color: C.primary, fontSize: FS.title, lineHeight: '22px', fontFamily: 'inherit' } }),
-            h('div', { style: { display: 'flex', gap: 16, marginTop: 6, fontSize: FS.body, lineHeight: '20px', color: C.secondary } },
-              h(SavedNote, { note, bad: note.startsWith('项目指令没'), onUndo: undo && undoRules, idle: rules.current.saved !== null && text !== rules.current.saved ? '点别处就保存' : '' }),
-              h('span', { style: { flex: 'none', fontVariantNumeric: 'tabular-nums' } }, text.length.toLocaleString('en-US') + ' / ' + RULES_MAX.toLocaleString('en-US')))),
-          h('div', { style: { marginTop: 8 } }, setHeading('模型')),
-          h(SetLine, { label: '中控的思考强度', hint: '越高想得越久，下一轮开始生效' },
+              style: { ...box, borderRadius: 10, marginTop: 8, height: 98, minHeight: 98, maxHeight: '40vh', resize: 'vertical', padding: '9px 12px', boxSizing: 'border-box', outline: 'none', color: C.primary, fontSize: FS.title, lineHeight: '22px', fontFamily: 'inherit' } }))),
+          h(Part, { who: '中控' }, h(PartLine, { label: '思考强度', more: '越高想得越久，下一轮开始生效' },
             co.efforts.length > 1
-              ? h(SetSelect, { label: '中控的思考强度', text: coName, hint: co.effort === co.lowest ? '默认' : '', items: down(co.efforts).map(e => ({ key: e.id, label: effortName(e.id, co.efforts), hint: e.id === co.lowest ? '默认' : '', checked: e.id === co.effort, onClick: () => { void save({ coordinatorEffort: e.id }) } })) })
-              : h(SetSelect, { label: '中控的思考强度', disabled: true, text: data.groups.length ? (co.modelName || '这个模型') + ' 不分强度' : '读不到模型清单', items: [] })),
-          modelLine({ key: 'branchModel', label: '分支默认模型', hint: '只管以后新开的分支', none: { label: '自动', hint: '按难易选' }, free: { label: '自动', hint: '按难易选', text: '强度自动' } }),
-          // 界面已经是新的、后台还没重开的那一会儿，没有这一项和下面三项
-          data.kidModel !== undefined && modelLine({ key: 'kidModel', label: '子 Agent 的模型', hint: '只管以后新派的。选的用不了时，和分支一样', none: { label: '和分支一样', hint: '默认' }, free: { label: '默认', text: '默认强度' } }),
-          agents && h(SetLine, { label: AGENTS_LABEL, hint: '分支和它们派出去的子 Agent 一起算。越多用量涨得越快，也越容易被模型服务限速' },
-            h(SetSelect, { label: AGENTS_LABEL, text: agents.now + ' 个', hint: agents.now === agents.usual ? '默认' : '', items: agents.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === agents.usual ? '默认' : '', checked: n === agents.now, onClick: () => { void save({ maxAgents: n }) } })) }),
-            agents.short && h('div', { role: 'status', style: { flex: '1 0 100%', fontSize: FS.sub, lineHeight: '18px', color: C.primary } }, agents.short)),
-          kids && h(SetLine, { label: KIDS_LABEL, hint: '你让分支派、又没说几个时才用到，说了几个就派几个。能选到多少跟着上面那个数' },
-            h(SetSelect, { label: KIDS_LABEL, text: kids.now + ' 个', hint: kids.now === kids.usual ? '默认' : '', items: kids.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === kids.usual ? '默认' : '', checked: n === kids.now, onClick: () => { void save({ kidsUnsaid: n }) } })) })),
-          kids && typeof kids.free === 'boolean' && h(SetLine, { label: KIDS_FREE_LABEL, hint: '打开后，分支觉得活值得分开做，不用你开口也会派，最多几个照上面那个数；你说了不派就不派。更费额度' },
-            h(Switch, { on: kids.free, label: KIDS_FREE_LABEL, onChange: (on) => { void save({ kidsFree: on }) } })),
-          typeof data.guess === 'boolean' && h(SetLine, { label: '猜下一句', hint: '答完后在输入框里用灰字猜你接着要说什么，按 Tab 填进去，不理它就当没有。每猜一次多花几百到两千 token' },
-            h(Switch, { on: data.guess, label: '猜下一句', onChange: (on) => { void save({ guess: on }) } })),
+              ? h(SetSelect, { label: '中控的思考强度', width: PART_FIELD, text: coName, hint: co.effort === co.lowest ? '默认' : '', items: down(co.efforts).map(e => ({ key: e.id, label: effortName(e.id, co.efforts), hint: e.id === co.lowest ? '默认' : '', checked: e.id === co.effort, onClick: () => { void save({ coordinatorEffort: e.id }) } })) })
+              : h(SetSelect, { label: '中控的思考强度', width: PART_FIELD, disabled: true, text: data.groups.length ? (co.modelName || '这个模型') + ' 不分强度' : '读不到模型清单', items: [] }))),
+          h(Part, { who: '分支' },
+            modelLine({ key: 'branchModel', who: '分支', more: '只管以后新开的分支', none: { label: '自动', hint: '按难易选' }, free: { label: '自动', hint: '按难易选', text: '强度自动' } }),
+            agents && h(PartLine, { label: '最多几个一起干活', hint: '子 Agent 也算在内', more: '越多用量涨得越快，也越容易被模型服务限速' },
+              h(SetSelect, { label: '最多几个一起干活', width: PART_FIELD, text: agents.now + ' 个', hint: agents.now === agents.usual ? '默认' : '', items: agents.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === agents.usual ? '默认' : '', checked: n === agents.now, onClick: () => { void save({ maxAgents: n }) } })) }),
+              agents.short && h('div', { role: 'status', style: { flex: '1 0 100%', fontSize: FS.sub, lineHeight: '18px', color: C.primary } }, agents.short))),
+          // 界面已经是新的、后台还没重开的那一会儿，没有这一块里的某几行，整块都没有的也不画
+          (kids || data.kidModel !== undefined) && h(Part, { who: '子 Agent', low: Boolean(kids) },
+            kids && typeof kids.free === 'boolean' && h(PartLine, { label: '什么时候派', hint: '分支看着办，更费额度', more: '分支看着办：它觉得活值得分开做就派，不用你开口；你说了不派就不派' },
+              h(TwoWays, { label: '什么时候派子 Agent', value: kids.free, ways: [[false, '你说了才派'], [true, '分支看着办']], onChange: (on) => { void save({ kidsFree: on }) } })),
+            kids && h(PartLine, { label: '一次最多派几个', hint: '你说了几个，就派几个', more: '能选到多少，跟着“最多几个一起干活”' },
+              h(SetSelect, { label: '一次最多派几个子 Agent', width: PART_FIELD, text: kids.now + ' 个', hint: kids.now === kids.usual ? '默认' : '', items: kids.choices.map(n => ({ key: String(n), label: n + ' 个', hint: n === kids.usual ? '默认' : '', checked: n === kids.now, onClick: () => { void save({ kidsUnsaid: n }) } })) })),
+            data.kidModel !== undefined && modelLine({ key: 'kidModel', who: '子 Agent ', more: '只管以后新派的。选的用不了时，和分支一样', none: { label: '和分支一样', hint: '默认' }, free: { label: '默认', text: '默认强度' } })),
+          typeof data.guess === 'boolean' && h(Part, { who: '输入框', low: true }, h(PartLine, { label: '猜下一句', hint: '用灰字猜你要说什么，按 Tab 填进去', more: '不理它就当没有。每猜一次多花几百到两千 token' },
+            h(Switch, { on: data.guess, label: '猜下一句', onChange: (on) => { void save({ guess: on }) } }))),
           error && h('div', { role: 'alert', style: { fontSize: FS.body, lineHeight: '20px', color: C.danger } }, error))
       }
       const IconGear = () => Svg({ size: 17 }, h('circle', { cx: 12, cy: 12, r: 3 }), h('path', { d: 'M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.9H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z' }))

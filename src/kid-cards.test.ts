@@ -211,7 +211,7 @@ describe('要的比放得下的多', () => {
     const y = await setup(); expect(await y.tell('派 9 个子 agent 去做')).toBeUndefined()
     expect(y.card()).toEqual({
       question: '要派 9 个子 Agent，现在只放得下 7 个：这个项目同时最多 8 个 Agent 在干活，分支自己也算一个。怎么办？\n说的是你这条：“派 9 个子 agent 去做”',
-      options: [{ label: '先派放得下的 7 个' }, { label: '上限调高了，派 9 个', description: '先去「项目设置 → 通用」把“这个项目同时最多几个 Agent 在干活”调高，再回来点这个' }, { label: '不派，它自己做' }],
+      options: [{ label: '先派放得下的 7 个' }, { label: '上限调高了，派 9 个', description: '先去「项目设置 → 通用」把“最多几个一起干活”调高，再回来点这个' }, { label: '不派，它自己做' }],
     })
     expect(y.try(1)).toBe(0); await y.click('先派放得下的 7 个'); expect(y.try(9)).toBe(7)
   })
