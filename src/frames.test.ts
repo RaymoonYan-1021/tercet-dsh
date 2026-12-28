@@ -14,15 +14,16 @@ afterAll(() => { rmSync(root, { recursive: true, force: true }) })
 
 // ---- 造 GIF：真的压缩，字典满了就清掉重来 ----
 function squeeze(dots: Uint8Array, least: number): number[] {
-  const clear = 1 << least, bytes: number[] = []; let bits = 0, held = 0, width = least + 1, next = clear + 2, table = new Map<string, number>()
+  const clear = 1 << least, bytes: number[] = []; let bits = 0, held = 0, width = least + 1, next = clear + 2, table = new Map<number, number>()
   const put = (code: number) => { bits |= code << held; held += width; while (held >= 8) { bytes.push(bits & 255); bits >>>= 8; held -= 8 } }
-  put(clear); let run = String(dots[0]), code = dots[0]
+  // 接到哪一串用它的编号记，不用整串的字：几百万个点，拿长长的字去查会把这个进程堵上一分钟，测试工具等不到回音就算整轮没过
+  put(clear); let code = dots[0]
   for (let i = 1; i < dots.length; i++) {
-    const longer = `${run},${dots[i]}`, known = table.get(longer)
-    if (known !== undefined) { run = longer; code = known; continue }
+    const longer = code * 256 + dots[i], known = table.get(longer)
+    if (known !== undefined) { code = known; continue }
     put(code)
     if (next === 4096) { put(clear); width = least + 1; next = clear + 2; table = new Map() } else { table.set(longer, next++); if (next > 1 << width && width < 12) width++ }
-    run = String(dots[i]); code = dots[i]
+    code = dots[i]
   }
   put(code); put(clear + 1); if (held > 0) bytes.push(bits & 255)
   return bytes

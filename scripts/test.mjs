@@ -22,7 +22,8 @@ const root = join(import.meta.dirname, '..'), temp = mkdtempSync(join(TEMP, PREF
 for (const d of ['local', 'home']) mkdirSync(join(temp, d))
 /**
  * GitHub 上完整的日志要登录才看得到，它自己又只列得出指得到某一行的报错：没过就把最后几十行也挂出来，谁都看得到原因。
- * 挂成“警告”：报错一次最多列 10 条，会被挤掉。在自己电脑上照旧直接显示，什么都不多做。
+ * 挂成“警告”：报错一次最多列 10 条，会被挤掉。一条太长会被它从后面截掉，最要紧的正好在最后：过了的不列，分几条挂。
+ * 在自己电脑上照旧直接显示，什么都不多做。
  */
 const GITHUB = process.env.GITHUB_ACTIONS === 'true'
 let tail = ''
@@ -30,8 +31,14 @@ const child = spawn(process.execPath, [join(root, 'node_modules', 'vitest', 'vit
 for (const out of [child.stdout, child.stderr]) out?.setEncoding('utf8').on('data', (text) => { process.stdout.write(text); tail = (tail + text).slice(-40_000) })
 const code = await new Promise((done) => { child.on('error', (error) => { console.error(error); done(1) }); child.on('close', (status, signal) => { if (signal) tail += `\n测试进程被强行结束了：${signal}`; done(status ?? 1) }) })
 if (GITHUB && code) {
-  const lines = tail.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(line => line.trim() && !line.startsWith('::')).slice(-60)
-  console.log(`\n::warning title=没过的话先看这里（最后几十行）::${lines.join('\n').slice(-6000).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`)
+  const lines = tail.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/).filter(line => line.trim() && !line.startsWith('::') && !/^\s*✓/.test(line)).map(line => line.slice(0, 300)), parts = []
+  // 从最后一行往前装，一条最多 3000 字节，最多 4 条
+  for (let part = [], size = 0; lines.length || part.length;) {
+    const line = lines.pop(), bytes = line === undefined ? 0 : Buffer.byteLength(line) + 1
+    if (line === undefined || size + bytes > 3000) { parts.unshift(part); part = []; size = 0; if (line === undefined || parts.length === 4) break }
+    part.unshift(line); size += bytes
+  }
+  parts.forEach((part, i) => { console.log(`\n::warning title=没过的原因（${i + 1}/${parts.length}）::${part.join('\n').replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A')}`) })
 }
 // 用完就清：不清的话每跑一次就在系统临时目录留一个文件夹
 remove(temp)
