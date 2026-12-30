@@ -3310,11 +3310,11 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
 
       /** 圆角胶囊按钮：primary 用本软件的主色，ghost 只有描边。 */
       function Pill(props) {
-        const { primary, danger, large, block, disabled, onClick, title, children } = props
+        const { primary, danger, large, block, disabled, onClick, title, size, children } = props
         return h('button', {
           type: 'button', disabled, title, onClick: (e) => { e.stopPropagation(); if (!disabled && onClick) onClick(e) },
           style: {
-            height: large ? 34 : 30, padding: large ? '0 18px' : '0 13px', borderRadius: 999, fontSize: 13, fontWeight: 500,
+            height: large ? 34 : 30, padding: large ? '0 18px' : '0 13px', borderRadius: 999, fontSize: size || 13, fontWeight: 500,
             whiteSpace: 'nowrap', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.55 : 1, flex: block ? 1 : 'none',
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
             border: primary ? 'none' : '1px solid ' + (danger ? C.danger : C.border), fontFamily: 'inherit',
@@ -3328,7 +3328,7 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
       function TextButton(props) {
         return h('button', {
           type: 'button', disabled: props.disabled, onClick: (e) => { e.stopPropagation(); if (!props.disabled) props.onClick() },
-          style: { height: 30, padding: '0 8px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: FS.body, fontWeight: 500, color: C.secondary, whiteSpace: 'nowrap' },
+          style: { height: 30, padding: '0 8px', border: 'none', background: 'transparent', cursor: 'pointer', fontSize: props.size || FS.body, fontWeight: 500, color: C.secondary, whiteSpace: 'nowrap' },
         }, props.children)
       }
 
@@ -3354,11 +3354,15 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
 
       /** 开着的弹窗，最后打开的在最后：Esc 只关最上面那个。 */
       const dialogs = []
-      /** 弹窗的外壳，所有弹窗都用它：遮罩、点外面或按 Esc 关闭、光标进到弹窗里、关掉后回到原处。onClose 不给就关不掉。 */
+      /**
+       * 弹窗的外壳，所有弹窗都用它：遮罩、点外面或按 Esc 关闭、光标进到弹窗里、关掉后回到原处。onClose 不给就关不掉。
+       * fade：暗底用多少毫秒淡入淡出，leaving 变真就开始淡出。不要在外面另给暗底加动画：窗口右上角那三个按钮照这里量到的颜色涂，量的时候它正透明着，那一角就白着。
+       */
       function Dialog(props) {
         const { label, onClose, style, children } = props
-        const box = React.useRef(null), close = React.useRef(onClose)
+        const box = React.useRef(null), close = React.useRef(onClose), undim = React.useRef(() => undefined)
         close.current = onClose
+        const veil = (frames, fill) => { const mask = box.current && box.current.parentElement; if (props.fade && mask && mask.animate) mask.animate(frames, { duration: props.fade, easing: 'ease-out', fill }) }
         React.useEffect(() => {
           const me = {}, before = document.activeElement
           dialogs.push(me)
@@ -3368,12 +3372,15 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
             e.preventDefault(); e.stopPropagation(); close.current()
           }
           window.addEventListener('keydown', onKey)
-          const mask = box.current && box.current.parentElement, undim = caption.dim(mask ? Number((/([\d.]+)\)$/.exec(getComputedStyle(mask).backgroundColor) || [])[1]) || 0 : 0)
+          const mask = box.current && box.current.parentElement
+          undim.current = caption.dim(mask ? Number((/([\d.]+)\)$/.exec(getComputedStyle(mask).backgroundColor) || [])[1]) || 0 : 0, props.fade)
+          veil([{ backgroundColor: 'transparent' }, {}], 'none')
           return () => {
-            undim(); window.removeEventListener('keydown', onKey); dialogs.splice(dialogs.indexOf(me), 1)
+            undim.current(); window.removeEventListener('keydown', onKey); dialogs.splice(dialogs.indexOf(me), 1)
             if (before && before.isConnected && before.focus) before.focus({ preventScroll: true })
           }
         }, [])
+        React.useEffect(() => { if (props.leaving) { undim.current(props.fade); veil([{}, { backgroundColor: 'transparent' }], 'forwards') } }, [props.leaving])
         const dialog = h('div', {
           onMouseDown: (e) => { if (e.target === e.currentTarget && onClose) onClose() },
           style: { position: 'fixed', inset: 0, zIndex: 1000, background: C.mask, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
@@ -8460,63 +8467,62 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const joinPath = (parent, name) => parent.replace(/[\\/]+$/, '') + '\\' + name
 
       // ---------- 「项目」页上的文件夹：每个项目一个，最后一个虚线的是新建 ----------
-      // 一个文件夹高 226；前面那片盖板平时离顶上 103，鼠标移上去往下让 11。
+      // 一排四个，一个高 164；前面那片盖板平时离顶上 75，鼠标移上去往下让 8。这一页的字只有两种：14，灰的小字 12。
       // 流程和快慢照一张参考动图做的：移上去 0.15 秒变灰，按下缩一点，点开它从原处长大成一张表，建好以后缩回原处、名字落下去，旁边再滑出一个虚线的。
-      // 表的尺寸写死（600 × 380），三种来源都是三行：换来源只换上面两行，下面的一动不动。要加一格，先想好放进哪一行，不要让它变高。
+      // 表的尺寸写死（600 × 348），三种来源都是三行：换来源只换上面两行，下面的一动不动。要加一格，先想好放进哪一行，不要让它变高。
       const FOLDER_CSS = `
 :is([data-tercet-dsh-projects], [data-folder-make]) { --fold-back: light-dark(#e2e2e2, #434346); --fold-deep: light-dark(#d9d9d9, #37373a); --fold-top: light-dark(rgba(236,236,236,.66), rgba(46,46,49,.7)); --fold-front: light-dark(#f1f1f1, #2a2a2c); --fold-edge: light-dark(rgba(255,255,255,.9), rgba(255,255,255,.13)); --fold-rim: light-dark(rgba(0,0,0,.055), rgba(255,255,255,.05)); --fold-ink: light-dark(rgba(0,0,0,.06), rgba(255,255,255,.09)); --fold-dash: light-dark(#cdcdcd, #57575b); --fold-dash-on: light-dark(#a6a6a6, #8b8b90); --fold-over: light-dark(#f3f3f3, rgba(255,255,255,.06)); --fold-go: cubic-bezier(.22,1.12,.36,1); }
-[data-folder] { position: relative; box-sizing: border-box; min-width: 0; max-width: 430px; height: 226px; border-radius: 30px; outline: none; color: ${C.primary}; }
+[data-folder] { position: relative; box-sizing: border-box; min-width: 0; max-width: 330px; height: 164px; border-radius: 23px; outline: none; color: ${C.primary}; }
 [data-folder]:focus-visible, [data-folder-open]:focus-visible { outline: 2px solid ${C.primary}; outline-offset: 4px; }
 [data-folder-back] { position: absolute; inset: 0; pointer-events: none; }
 [data-folder-back] > svg { position: absolute; left: 0; top: 0; display: block; fill: var(--fold-back); }
-[data-folder-back] > i { position: absolute; inset: 21px 0 0; border-radius: 0 32px 32px 32px; background: linear-gradient(var(--fold-back), var(--fold-back) 12%, var(--fold-deep) 62%); clip-path: polygon(40px 0, 100% 0, 100% 100%, 0 100%, 0 13px, 40px 13px); }
-[data-folder-flap] { position: absolute; inset: 103px 0 0; box-sizing: border-box; border-radius: 30px; background: linear-gradient(var(--fold-top), var(--fold-front) 48%); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: inset 0 1.5px 0 var(--fold-edge), inset 0 0 0 1px var(--fold-rim), 0 -4px 12px light-dark(rgba(0,0,0,.045), rgba(0,0,0,.2)); transition: top .24s var(--fold-go); }
+[data-folder-back] > i { position: absolute; inset: 16px 0 0; border-radius: 0 24px 24px 24px; background: linear-gradient(var(--fold-back), var(--fold-back) 12%, var(--fold-deep) 62%); clip-path: polygon(30px 0, 100% 0, 100% 100%, 0 100%, 0 10px, 30px 10px); }
+[data-folder-flap] { position: absolute; inset: 75px 0 0; box-sizing: border-box; border-radius: 23px; background: linear-gradient(var(--fold-top), var(--fold-front) 48%); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); box-shadow: inset 0 1.5px 0 var(--fold-edge), inset 0 0 0 1px var(--fold-rim), 0 -4px 12px light-dark(rgba(0,0,0,.045), rgba(0,0,0,.2)); transition: top .24s var(--fold-go); }
 
 [data-folder="card"] { cursor: pointer; }
 [data-folder="card"][aria-busy="true"] { opacity: .6; cursor: default; }
-[data-folder-sheet] { position: absolute; inset: 36px 15px 14px; box-sizing: border-box; padding: 12px 15px; border-radius: 16px; background: light-dark(#fff, #57575b); box-shadow: 0 1px 5px light-dark(rgba(0,0,0,.09), rgba(0,0,0,.3)); font-size: 12px; line-height: 20px; color: ${C.secondary}; transition: translate .24s var(--fold-go); }
+[data-folder-sheet] { position: absolute; inset: 26px 11px 10px; box-sizing: border-box; padding: 8px 12px; border-radius: 12px; background: light-dark(#fff, #57575b); box-shadow: 0 1px 5px light-dark(rgba(0,0,0,.09), rgba(0,0,0,.3)); font-size: 12px; line-height: 18px; color: ${C.secondary}; transition: translate .24s var(--fold-go); }
 [data-folder-sheet] > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
 [data-folder-sheet] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-folder="card"] > [data-folder-flap] { display: flex; flex-direction: column; justify-content: flex-end; padding: 0 12px 19px 21px; }
-[data-folder="card"]:not([aria-busy="true"]):is(:hover, :focus-visible) > [data-folder-flap] { top: 114px; }
-[data-folder="card"]:not([aria-busy="true"]):is(:hover, :focus-visible) > [data-folder-sheet] { translate: 0 -6px; }
-[data-folder-name] { display: flex; align-items: center; gap: 9px; min-height: 28px; }
-[data-folder-name] > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; line-height: 26px; font-weight: 500; }
-[data-folder-state] { display: flex; align-items: center; gap: 8px; padding-right: 9px; font-size: 13px; line-height: 20px; color: ${C.secondary}; }
+[data-folder="card"] > [data-folder-flap] { display: flex; flex-direction: column; justify-content: flex-end; padding: 0 8px 13px 16px; }
+[data-folder="card"]:not([aria-busy="true"]):is(:hover, :focus-visible) > [data-folder-flap] { top: 83px; }
+[data-folder="card"]:not([aria-busy="true"]):is(:hover, :focus-visible) > [data-folder-sheet] { translate: 0 -5px; }
+[data-folder-name] { display: flex; align-items: center; gap: 7px; min-height: 26px; }
+[data-folder-name] > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 500; }
+[data-folder-state] { display: flex; align-items: center; gap: 8px; padding-right: 8px; font-size: 12px; line-height: 18px; color: ${C.secondary}; }
 [data-folder-state] > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 [data-folder="new"] { transition: scale .12s ease-out; }
 [data-folder="new"]:has(> [data-folder-open]:active) { scale: .975; }
-[data-folder="new"] > svg { position: absolute; inset: 0; display: block; overflow: visible; pointer-events: none; fill: transparent; stroke: var(--fold-dash); stroke-width: 1.8; stroke-dasharray: 1 1; transition: fill .15s ease-out, stroke .15s ease-out, opacity .16s ease-out; }
+[data-folder="new"] > svg { position: absolute; inset: 0; display: block; overflow: visible; pointer-events: none; fill: transparent; stroke: var(--fold-dash); stroke-width: 1.5; stroke-dasharray: 1 1; transition: fill .15s ease-out, stroke .15s ease-out, opacity .16s ease-out; }
 [data-folder="new"]:has(> [data-folder-open]:is(:hover, :focus-visible)) > svg { fill: var(--fold-over); stroke: var(--fold-dash-on); }
-[data-folder-open] { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 9px; padding: 0 21px 18px; border: 0; border-radius: 30px; background: none; color: inherit; font-size: 17px; line-height: 26px; font-weight: 500; font-family: inherit; text-align: left; cursor: pointer; transition: opacity .1s ease-out; }
+[data-folder-open] { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 5px; padding: 0 16px 13px; border: 0; border-radius: 23px; background: none; color: inherit; font-size: 14px; line-height: 22px; font-weight: 500; font-family: inherit; text-align: left; cursor: pointer; transition: opacity .1s ease-out; }
 [data-folder="new"][data-gone] > * { opacity: 0; }
 [data-folder="new"][data-entering] { animation: tercet-fold-show .2s .3s ease-out both, tercet-fold-slide .42s .3s cubic-bezier(.2,.8,.2,1) both; }
 
-[data-folder-make] { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; border-radius: 30px; filter: drop-shadow(0 14px 34px rgba(0,0,0,.16)); animation: tercet-fold-show .14s ease-out; }
-[data-folder-make] > [data-folder-flap] { top: 78px; overflow: hidden auto; scrollbar-width: none; animation: tercet-fold-rise .34s var(--fold-go); }
-[data-folder-from] { position: absolute; left: 22px; right: 22px; top: 33px; display: flex; gap: 4px; animation: tercet-fold-show .2s .1s ease-out both; }
-[data-folder-from] > button { height: 33px; padding: 0 13px; border: 0; border-radius: 11px; background: none; color: ${C.secondary}; font-size: 14px; font-weight: 500; font-family: inherit; white-space: nowrap; cursor: pointer; }
+[data-folder-make] { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; border-radius: 23px; font-size: 14px; line-height: 20px; filter: drop-shadow(0 14px 34px rgba(0,0,0,.16)); animation: tercet-fold-show .14s ease-out; }
+[data-folder-make] > [data-folder-flap] { top: 68px; overflow: hidden auto; scrollbar-width: none; animation: tercet-fold-rise .34s var(--fold-go); }
+[data-folder-from] { position: absolute; left: 20px; right: 20px; top: 26px; display: flex; gap: 4px; animation: tercet-fold-show .2s .1s ease-out both; }
+[data-folder-from] > button { height: 32px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: ${C.secondary}; font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
 [data-folder-from] > button:not(:disabled):hover { background: light-dark(rgba(0,0,0,.045), rgba(255,255,255,.06)); }
 [data-folder-from] > button[aria-checked="true"], [data-folder-from] > button[aria-checked="true"]:hover { background: light-dark(rgba(0,0,0,.085), rgba(255,255,255,.13)); color: ${C.primary}; }
 [data-folder-from] > button:disabled { cursor: default; }
-[data-folder-fields] { box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 22px; animation: tercet-fold-show .22s .1s ease-out both; }
+[data-folder-fields] { box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 20px; animation: tercet-fold-show .22s .1s ease-out both; }
 [data-folder-rows] { flex: none; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; }
 [data-folder-rows] > [data-wide] { grid-column: 1 / -1; }
 [data-folder-rows][data-swap] > * { animation: tercet-fold-show .18s ease-out; }
-[data-folder-field] { box-sizing: border-box; min-width: 0; display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 15px; border-radius: 15px; background: var(--fold-ink); font-size: 14px; line-height: 46px; cursor: text; }
-[data-folder-field] > :is(span, button) { position: relative; top: 1px; } /* 输入框里的字比旁边的低 1，跟着它走 */
+[data-folder-field] { box-sizing: border-box; min-width: 0; display: flex; align-items: baseline; gap: 10px; height: 42px; padding: 11px 14px; border-radius: 13px; background: var(--fold-ink); cursor: text; }
 [data-folder-field] > span { flex: none; width: 70px; color: ${C.secondary}; white-space: nowrap; }
-[data-folder-field] > input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: ${C.primary}; font: inherit; text-overflow: ellipsis; }
+[data-folder-field] > input { flex: 1; min-width: 0; height: 20px; padding: 0; border: 0; outline: 0; background: none; color: ${C.primary}; font: inherit; text-overflow: ellipsis; }
 [data-folder-field] > input::placeholder { color: ${C.tertiary}; line-height: inherit; }
 [data-folder-field] > button { flex: none; padding: 0; border: 0; background: none; color: ${C.primary}; font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
 [data-folder-field] > button:disabled { opacity: .55; cursor: default; }
-[data-folder-field="told"] { background: none; box-shadow: inset 0 0 0 1px var(--fold-ink); cursor: default; }
-[data-folder-field="told"] > b { flex: 1; min-width: 0; max-height: 40px; overflow: auto; overflow-wrap: anywhere; line-height: 20px; font-weight: 400; color: ${C.secondary}; }
-[data-folder-say] { flex: 1 0 34px; height: 34px; display: flex; align-items: center; padding: 0 2px; font-size: 13px; line-height: 17px; color: ${C.secondary}; }
-[data-folder-say] > span { max-height: 34px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+[data-folder-field="told"] { align-items: center; padding-block: 0; background: none; box-shadow: inset 0 0 0 1px var(--fold-ink); cursor: default; }
+[data-folder-field="told"] > b { flex: 1; min-width: 0; max-height: 40px; overflow: auto; overflow-wrap: anywhere; font-weight: 400; color: ${C.secondary}; }
+[data-folder-say] { flex: 1 0 32px; height: 32px; display: flex; align-items: center; padding: 0 2px; font-size: 12px; line-height: 16px; color: ${C.secondary}; }
+[data-folder-say] > span { max-height: 32px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
 [data-folder-go] { flex: none; display: flex; gap: 10px; }
-[data-folder-go] > button { flex: 1 1 0; min-width: 0; height: 46px; padding: 0 8px; border: 0; border-radius: 15px; background: var(--fold-ink); color: ${C.primary}; font-size: 15px; font-weight: 500; font-family: inherit; white-space: nowrap; cursor: pointer; transition: opacity .12s, scale .1s ease-out; }
+[data-folder-go] > button { flex: 1 1 0; min-width: 0; height: 42px; padding: 0 8px; border: 0; border-radius: 13px; background: var(--fold-ink); color: ${C.primary}; font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; transition: opacity .12s, scale .1s ease-out; }
 [data-folder-go] > button[type="submit"] { background: ${C.brand}; color: ${C.onBrand}; }
 [data-folder-go] > button:not(:disabled):hover { opacity: .86; }
 [data-folder-go] > button:not(:disabled):active { scale: .98; }
@@ -8525,25 +8531,25 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
 @media (max-width: 560px) { [data-folder-rows] { grid-template-columns: minmax(0, 1fr); } }
 [data-folder-make]:not([data-at="open"]) :is([data-folder-from], [data-folder-fields]) { opacity: 0; transition: opacity .1s ease-out; animation: none; pointer-events: none; }
 [data-folder-make][data-at="closing"] { opacity: 0; transition: opacity .16s .12s ease-out; }
-[data-folder-make]:is([data-at="closing"], [data-at="landing"]) > [data-folder-flap] { top: 103px; animation: none; transition: top .34s cubic-bezier(.3,.7,.2,1); }
-[data-folder-face] { position: absolute; left: 21px; right: 12px; bottom: 39px; }
+[data-folder-make]:is([data-at="closing"], [data-at="landing"]) > [data-folder-flap] { top: 75px; animation: none; transition: top .34s cubic-bezier(.3,.7,.2,1); }
+[data-folder-face] { position: absolute; left: 16px; right: 8px; bottom: 31px; }
 [data-folder-face] > [data-folder-name] > b { animation: tercet-fold-drop .34s cubic-bezier(.3,.7,.2,1); }
 [data-folder-face] > [data-folder-name] > span { animation: tercet-fold-show .16s .18s ease-out both; }
 [data-folder][data-arriving="soon"] { opacity: 0; }
 [data-folder][data-arriving="here"] > [data-folder-sheet] { animation: tercet-fold-tuck .36s .05s var(--fold-go) both; }
 [data-folder][data-arriving="here"] [data-folder-state], [data-folder][data-arriving="here"] [data-folder-name] > button { animation: tercet-fold-clear .18s .02s ease-out both; }
 @keyframes tercet-fold-show { from { opacity: 0; } }
-@keyframes tercet-fold-rise { from { top: 103px; opacity: 0; } }
-@keyframes tercet-fold-drop { from { transform: translate(67px, -216px); } }
+@keyframes tercet-fold-rise { from { top: 75px; opacity: 0; } }
+@keyframes tercet-fold-drop { from { transform: translate(75px, -195px); } }
 @keyframes tercet-fold-clear { from { opacity: 0; filter: blur(4px); } }
-@keyframes tercet-fold-tuck { from { opacity: 0; translate: 0 44px; } }
-@keyframes tercet-fold-slide { from { translate: -20px 0; } }
+@keyframes tercet-fold-tuck { from { opacity: 0; translate: 0 32px; } }
+@keyframes tercet-fold-slide { from { translate: -16px 0; } }
 @media (prefers-reduced-motion: reduce) { [data-folder], [data-folder] *, [data-folder-make], [data-folder-make] * { animation: none !important; transition: none !important; } }`
       const stillPlease = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
       /** 文件夹的后片：左上角凸起的那一块是画的，下面是一整块。 */
-      const FolderBack = () => h('span', { 'data-folder-back': '', 'aria-hidden': true }, h('i'), h('svg', { width: 141, height: 46 }, h('path', { d: 'M0 46V32C0 9 9 0 32 0H96C109.500 0 113 4 118.500 10.500S127.500 21 141 21V46Z' })))
-      /** 同一个轮廓的虚线，宽 w：线画在边上往里收 1，一段实一段空各约 7，首尾接得上。 */
-      const FolderDashes = (props) => { const r = props.w - 1; return h('svg', { width: props.w, height: 226, 'aria-hidden': true }, h('path', { pathLength: 2 * Math.round((props.w + 226 - 40) / 7), d: 'M1 33C1 10 10 1 33 1H96C109.500 1 113 5 118.500 11.500S127.500 22 141 22H' + (r - 32) + 'C' + (r - 9) + ' 22 ' + r + ' 31 ' + r + ' 54V193C' + r + ' 216 ' + (r - 9) + ' 225 ' + (r - 32) + ' 225H33C10 225 1 216 1 193Z' })) }
+      const FolderBack = () => h('span', { 'data-folder-back': '', 'aria-hidden': true }, h('i'), h('svg', { width: 106, height: 36 }, h('path', { d: 'M0 36V24C0 7 7 0 24 0H72C82 0 84.5 3 88.5 8S96 16 106 16V36Z' })))
+      /** 同一个轮廓的虚线，宽 w：线画在边上往里收 1，一段实一段空各约 5.5，首尾接得上。 */
+      const FolderDashes = (props) => { const r = props.w - 1; return h('svg', { width: props.w, height: 164, 'aria-hidden': true }, h('path', { pathLength: 2 * Math.round((props.w + 164 - 30) / 5.5), d: 'M1 25C1 8 8 1 25 1H72C82 1 84.5 4 88.5 9S96 17 106 17H' + (r - 24) + 'C' + (r - 7) + ' 17 ' + r + ' 24 ' + r + ' 41V139C' + r + ' 156 ' + (r - 7) + ' 163 ' + (r - 24) + ' 163H25C8 163 1 156 1 139Z' })) }
 
       /**
        * 新建项目：虚线的那个文件夹长大成的一张表。card() 是它在页面上的位置（滚到看不见的地方了就是空的）。
@@ -8569,11 +8575,10 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const effect = React.useLayoutEffect || React.useEffect
         /** 在页面上那张卡片（small）和这张表之间变大变小；out：变小。 */
         const fly = (small, out) => {
-          const el = sheet.current, whole = el && el.parentElement, mask = whole && whole.parentElement
+          const el = sheet.current, whole = el && el.parentElement
           if (!el || !el.animate || stillPlease()) return Promise.resolve()
           const here = whole.getBoundingClientRect(), how = { duration: 340, easing: 'cubic-bezier(.3,.7,.2,1)', fill: out ? 'forwards' : 'none' }
           const big = { width: here.width + 'px', height: here.height + 'px', translate: '0 0' }, away = small ? { width: small.width + 'px', height: small.height + 'px', translate: (small.left - here.left) + 'px ' + (small.top - here.top) + 'px' } : { opacity: 0, scale: 0.96 }
-          mask.animate(out ? [{}, { backgroundColor: 'transparent' }] : [{ backgroundColor: 'transparent' }, {}], { ...how, easing: 'ease-out' })
           return el.animate(small ? (out ? [big, away] : [away, big]) : (out ? [{ opacity: 1, scale: 1 }, away] : [away, { opacity: 1, scale: 1 }]), how).finished.catch(() => undefined)
         }
         effect(() => { void fly(props.card()) }, [])
@@ -8646,7 +8651,7 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
           : parent.trim() && target ? '会建在 ' + joinPath(parent.trim(), target)
           : source === 'clone' ? '用你电脑上 git 已有的登录；GitHub 可以只写 用户名/仓库名。' : '从零开始，新建一个文件夹。'
         const wrong = error || (failed && job.error), large = failed && job.needsConfirm === 'large', bad = Boolean(report && !report.ok)
-        return h(Dialog, { label: '新建项目', onClose: running ? undefined : close, style: { width: 600, height: 380, overflow: 'visible', boxShadow: 'none', position: 'relative' } },
+        return h(Dialog, { label: '新建项目', onClose: running ? undefined : close, fade: stillPlease() ? 0 : 340, leaving: at === 'closing' || at === 'landing', style: { width: 600, height: 348, overflow: 'visible', boxShadow: 'none', position: 'relative' } },
           h('form', { ref: sheet, 'data-folder-make': '', 'data-at': at, onSubmit: (e) => { e.preventDefault(); void submit(Boolean(large)) } },
             h(FolderBack),
             h('div', { role: 'radiogroup', 'aria-label': '项目来源', 'data-folder-from': '' },
@@ -8669,12 +8674,12 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
                   running
                     ? h('button', { type: 'button', disabled: !job.id, onClick: () => { void postJson('/api/tercet-dsh/project-cancel', { id: job.id }) } }, '停止')
                     : h('button', { type: 'button', onClick: close }, '取消'))),
-              face && h('div', { 'data-folder-face': '' }, h('div', { 'data-folder-name': '' }, h('span', { style: { flex: 'none', color: C.secondary } }, h(ProjectIcon, { id: face.icon })), h('b', null, face.name))))))
+              face && h('div', { 'data-folder-face': '' }, h('div', { 'data-folder-name': '' }, h('span', { style: { flex: 'none', color: C.secondary } }, h(ProjectIcon, { id: face.icon, size: 16 })), h('b', null, face.name))))))
       }
 
       /** 虚线的那个文件夹：点一下，它从原处长大成新建项目的表。gone：正开着，原处空着；entering：上一个刚变成项目，这一个从它旁边滑出来。 */
       function NewProjectFolder(props) {
-        const root = React.useRef(null), [width, setWidth] = React.useState(308), effect = React.useLayoutEffect || React.useEffect
+        const root = React.useRef(null), [width, setWidth] = React.useState(228), effect = React.useLayoutEffect || React.useEffect
         effect(() => {
           const look = () => { if (root.current && root.current.offsetWidth) setWidth(root.current.offsetWidth) }
           look()
@@ -8684,7 +8689,7 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         }, [])
         return h('div', { ref: root, 'data-folder': 'new', 'data-gone': props.gone ? '' : undefined, 'data-entering': props.entering ? '' : undefined },
           h(FolderDashes, { w: width }),
-          h('button', { type: 'button', 'data-folder-open': '', onClick: props.onOpen }, Svg({ size: 21, stroke: 2.2, style: { marginLeft: -1.5 } }, h('path', { d: 'M12 3.5v17M3.5 12h17' })), '新建项目'))
+          h('button', { type: 'button', 'data-folder-open': '', onClick: props.onOpen }, Svg({ size: 17, stroke: 2.2, style: { marginLeft: -1.5 } }, h('path', { d: 'M12 3.5v17M3.5 12h17' })), '新建项目'))
       }
 
       function RemoveProjectDialog(props) {
@@ -9211,15 +9216,15 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
           h('div', { title: p.liveFolder, style: p.exists ? undefined : { color: C.danger } }, h('span', null, p.exists ? p.liveFolder : '文件夹不见了：' + p.liveFolder)),
           h('div', { title: where }, p.git ? IconBranch() : null, h('span', null, where))),
         h('div', { 'data-folder-flap': '' },
-          // 项目里有分支在等你、你还没看：和右栏那一行同一个圆点，对着项目名那一行（离底 19 + 20，行高 28）
-          p.threads.some(t => t.unread) && h(UnreadDot, { left: 9, top: 'calc(100% - 56px)' }),
+          // 项目里有分支在等你、你还没看：和右栏那一行同一个圆点，对着项目名那一行（离底 13 + 18，行高 26）
+          p.threads.some(t => t.unread) && h(UnreadDot, { left: 5, top: 'calc(100% - 47px)' }),
           h('div', { 'data-folder-name': '' },
-            h('span', { style: { flex: 'none', color: iconColorOf(p.iconColor) || C.secondary } }, h(ProjectIcon, { id: p.icon })),
+            h('span', { style: { flex: 'none', color: iconColorOf(p.iconColor) || C.secondary } }, h(ProjectIcon, { id: p.icon, size: 16 })),
             editing
               ? h('input', {
                 autoFocus: true, value: draft, maxLength: 80, 'aria-label': '项目名', onClick: (e) => e.stopPropagation(), onChange: (e) => setDraft(e.target.value), onBlur: () => { void rename() },
                 onKeyDown: (e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(p.name); setEditing(false) } },
-                style: { ...inputStyle, height: 28, flex: 1, minWidth: 0 },
+                style: { ...inputStyle, height: 26, padding: '0 8px', borderRadius: 8, fontSize: 14, flex: 1, minWidth: 0 },
               })
               : h('b', { title: p.name }, p.name),
             h(MoreButton, { active: Boolean(menu), onClick: () => setMenu(!menu && root.current.querySelector('[data-folder-name] > button').getBoundingClientRect()) })),
@@ -9335,25 +9340,25 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         if (arrived) shown.sort((a, b) => (a.id === arrived) - (b.id === arrived)) // 别的先后不变
         const adding = Boolean(data || creating) && !showArchived && !q
         const need = data && data.essentials
-        const banner = (text, action) => h('div', { role: 'status', style: { display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderRadius: 12, border: '1px solid ' + C.border, background: C.hover, fontSize: 13, lineHeight: 1.6, color: C.primary } }, h('span', { style: { flex: 1, minWidth: 0 } }, text), action)
+        const banner = (text, action) => h('div', { role: 'status', style: { display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderRadius: 12, border: '1px solid ' + C.border, background: C.hover, fontSize: 14, lineHeight: 1.6, color: C.primary } }, h('span', { style: { flex: 1, minWidth: 0 } }, text), action)
         return h('div', { 'data-tercet-dsh-projects': '', style: { width: '100%', height: '100%', overflowY: 'auto', background: C.base, color: C.primary, fontSize: 14, lineHeight: 1.6 } },
           h('style', null, FOLDER_CSS),
           h('div', { style: { maxWidth: 1056, margin: '0 auto', padding: '28px clamp(20px, 4vw, 48px) 48px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 20 } },
             h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 } },
               h('h1', { style: { flex: 1, minWidth: 0, margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 } }, '项目'),
               h(IconButton, { title: '设置 / 自检', onClick: openSetup }, IconGear()),
-              h(Pill, { primary: true, large: true, onClick: create }, Svg({ size: 15, stroke: 2.2 }, h('path', { d: 'M12 5v14M5 12h14' })), '新建项目')),
+              h(Pill, { primary: true, large: true, size: 14, onClick: create }, Svg({ size: 15, stroke: 2.2 }, h('path', { d: 'M12 5v14M5 12h14' })), '新建项目')),
             data && data.notice && banner(data.notice),
             data && data.door && banner(data.door),
             need && !need.git && banner('没找到 git 2.43 或更新的版本，项目建不起来。装好 git（git-scm.com）后重开 DeepSeek Harness。'),
             need && !need.worktrees && banner('分支要各自在独立副本里干活，得先打开 DSH 自带的「Change requests & worktrees」。', h(Pill, { primary: true, disabled: enabling, onClick: () => { void enableWorktrees() } }, enabling ? '打开中…' : '打开')),
             data && data.broken && data.broken.length > 0 && banner('有 ' + data.broken.length + ' 块功能出了问题，已单独停用：' + data.broken.map(b => b.name).join('、') + '。其他照常，原因写进了日志。', h(Pill, { onClick: openSetup }, '看看')),
             note && banner(note, h(TextButton, { onClick: () => setNote('') }, '知道了')),
-            projects.length > 0 && h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } }, h(SearchBox, { value: query, onChange: setQuery, placeholder: '搜索项目' }), (hidden.length > 0 || showArchived) && h(TextButton, { onClick: () => setShowArchived(!showArchived) }, showArchived ? '返回' : '已归档 ' + hidden.length)),
-            !data && h('div', { style: { fontSize: 13, color: error ? C.danger : C.secondary } }, error || '正在读取…'),
+            projects.length > 0 && h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } }, h(SearchBox, { value: query, onChange: setQuery, placeholder: '搜索项目' }), (hidden.length > 0 || showArchived) && h(TextButton, { size: 14, onClick: () => setShowArchived(!showArchived) }, showArchived ? '返回' : '已归档 ' + hidden.length)),
+            !data && h('div', { style: { fontSize: 14, color: error ? C.danger : C.secondary } }, error || '正在读取…'),
             data && projects.length === 0 && h('div', { style: { fontSize: 14, color: C.secondary } }, '还没有项目。可以选一个已有文件夹，也可以克隆仓库，或者从空文件夹开始。'),
-            projects.length > 0 && shown.length === 0 && h('div', { style: { fontSize: 13, color: C.secondary } }, q ? '没有找到匹配的项目。' : showArchived ? '没有归档的项目。' : '项目都归档了，点上面的「已归档」查看。'),
-            (shown.length > 0 || adding) && h('div', { ref: grid, style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '20px 18px', alignItems: 'start' } },
+            projects.length > 0 && shown.length === 0 && h('div', { style: { fontSize: 14, color: C.secondary } }, q ? '没有找到匹配的项目。' : showArchived ? '没有归档的项目。' : '项目都归档了，点上面的「已归档」查看。'),
+            (shown.length > 0 || adding) && h('div', { ref: grid, style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 208px), 1fr))', gap: 16, alignItems: 'start' } },
               ...shown.map(p => h(ProjectCardView, { key: p.id, project: p, busy: opening === p.id, arriving: arrived === p.id && (landed ? 'here' : 'soon'), onOpen: () => { void open(p) }, onRemove: () => setRemoving(p), onArchive: () => { void archive(p) }, onChanged: () => { void refresh() }, onError: setNote })),
               // key 跟着刚建好的那个变：建好以后换一个全新的，从旁边滑出来
               adding && h(NewProjectFolder, { key: 'new ' + arrived, gone: creating && !folding && !arrived, entering: Boolean(arrived), onOpen: create }))),
