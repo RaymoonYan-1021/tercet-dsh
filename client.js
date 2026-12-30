@@ -8445,13 +8445,6 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       }
 
       const inputStyle = { height: 36, width: '100%', boxSizing: 'border-box', padding: '0 11px', borderRadius: 10, border: '1px solid ' + C.border, background: 'transparent', color: C.primary, fontSize: 13, outline: 'none', fontFamily: 'inherit' }
-      function Field(props) {
-        return h('label', { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } },
-          h('span', { style: { fontSize: 13, fontWeight: 500, color: C.primary } }, props.label),
-          props.children,
-          props.hint && h('span', { style: { fontSize: 12, lineHeight: 1.5, color: props.bad ? C.danger : C.tertiary, wordBreak: 'break-all' } }, props.hint))
-      }
-
       function ModalFrame(props) {
         return h(Dialog, { label: props.title, onClose: props.onClose, style: { width: props.width || 560, gap: 16, padding: 24, borderRadius: 20, background: C.pop } },
           h('div', { style: { fontSize: 16, fontWeight: 500 } }, props.title), props.children)
@@ -8466,19 +8459,124 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const repoName = (url) => (String(url || '').trim().replace(/[\\/]+$/, '').split(/[\\/:]/).pop() || '').replace(/\.git$/i, '')
       const joinPath = (parent, name) => parent.replace(/[\\/]+$/, '') + '\\' + name
 
+      // ---------- 「项目」页上的文件夹：每个项目一个，最后一个虚线的是新建 ----------
+      // 一个文件夹高 226；前面那片盖板平时离顶上 103，鼠标移上去往下让 11。
+      // 流程和快慢照一张参考动图做的：移上去 0.15 秒变灰，按下缩一点，点开它从原处长大成一张表，建好以后缩回原处、名字落下去，旁边再滑出一个虚线的。
+      // 表的尺寸写死（600 × 380），三种来源都是三行：换来源只换上面两行，下面的一动不动。要加一格，先想好放进哪一行，不要让它变高。
+      const FOLDER_CSS = `
+:is([data-tercet-dsh-projects], [data-folder-make]) { --fold-back: light-dark(#e2e2e2, #434346); --fold-deep: light-dark(#d9d9d9, #37373a); --fold-top: light-dark(rgba(236,236,236,.66), rgba(46,46,49,.7)); --fold-front: light-dark(#f1f1f1, #2a2a2c); --fold-edge: light-dark(rgba(255,255,255,.9), rgba(255,255,255,.13)); --fold-rim: light-dark(rgba(0,0,0,.055), rgba(255,255,255,.05)); --fold-ink: light-dark(rgba(0,0,0,.06), rgba(255,255,255,.09)); --fold-dash: light-dark(#cdcdcd, #57575b); --fold-dash-on: light-dark(#a6a6a6, #8b8b90); --fold-over: light-dark(#f3f3f3, rgba(255,255,255,.06)); --fold-go: cubic-bezier(.22,1.12,.36,1); }
+[data-folder] { position: relative; box-sizing: border-box; min-width: 0; max-width: 430px; height: 226px; border-radius: 30px; outline: none; color: ${C.primary}; }
+[data-folder]:focus-visible, [data-folder-open]:focus-visible { outline: 2px solid ${C.primary}; outline-offset: 4px; }
+[data-folder-back] { position: absolute; inset: 0; pointer-events: none; }
+[data-folder-back] > svg { position: absolute; left: 0; top: 0; display: block; fill: var(--fold-back); }
+[data-folder-back] > i { position: absolute; inset: 21px 0 0; border-radius: 0 32px 32px 32px; background: linear-gradient(var(--fold-back), var(--fold-back) 12%, var(--fold-deep) 62%); clip-path: polygon(40px 0, 100% 0, 100% 100%, 0 100%, 0 13px, 40px 13px); }
+[data-folder-flap] { position: absolute; inset: 103px 0 0; box-sizing: border-box; border-radius: 30px; background: linear-gradient(var(--fold-top), var(--fold-front) 48%); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); box-shadow: inset 0 1.5px 0 var(--fold-edge), inset 0 0 0 1px var(--fold-rim), 0 -4px 12px light-dark(rgba(0,0,0,.045), rgba(0,0,0,.2)); transition: top .24s var(--fold-go); }
+
+[data-folder="card"] { cursor: pointer; }
+[data-folder="card"][aria-busy="true"] { opacity: .6; cursor: default; }
+[data-folder-sheet] { position: absolute; inset: 36px 15px 14px; box-sizing: border-box; padding: 12px 15px; border-radius: 16px; background: light-dark(#fff, #57575b); box-shadow: 0 1px 5px light-dark(rgba(0,0,0,.09), rgba(0,0,0,.3)); font-size: 12px; line-height: 20px; color: ${C.secondary}; transition: translate .24s var(--fold-go); }
+[data-folder-sheet] > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
+[data-folder-sheet] span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-folder="card"] > [data-folder-flap] { display: flex; flex-direction: column; justify-content: flex-end; padding: 0 12px 19px 21px; }
+[data-folder="card"]:not([aria-busy="true"]):is(:hover, :focus-visible) > [data-folder-flap] { top: 114px; }
+[data-folder="card"]:not([aria-busy="true"]):is(:hover, :focus-visible) > [data-folder-sheet] { translate: 0 -6px; }
+[data-folder-name] { display: flex; align-items: center; gap: 9px; min-height: 28px; }
+[data-folder-name] > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; line-height: 26px; font-weight: 500; }
+[data-folder-state] { display: flex; align-items: center; gap: 8px; padding-right: 9px; font-size: 13px; line-height: 20px; color: ${C.secondary}; }
+[data-folder-state] > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+[data-folder="new"] { transition: scale .12s ease-out; }
+[data-folder="new"]:has(> [data-folder-open]:active) { scale: .975; }
+[data-folder="new"] > svg { position: absolute; inset: 0; display: block; overflow: visible; pointer-events: none; fill: transparent; stroke: var(--fold-dash); stroke-width: 1.8; stroke-dasharray: 1 1; transition: fill .15s ease-out, stroke .15s ease-out, opacity .16s ease-out; }
+[data-folder="new"]:has(> [data-folder-open]:is(:hover, :focus-visible)) > svg { fill: var(--fold-over); stroke: var(--fold-dash-on); }
+[data-folder-open] { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 9px; padding: 0 21px 18px; border: 0; border-radius: 30px; background: none; color: inherit; font-size: 17px; line-height: 26px; font-weight: 500; font-family: inherit; text-align: left; cursor: pointer; transition: opacity .1s ease-out; }
+[data-folder="new"][data-gone] > * { opacity: 0; }
+[data-folder="new"][data-entering] { animation: tercet-fold-show .2s .3s ease-out both, tercet-fold-slide .42s .3s cubic-bezier(.2,.8,.2,1) both; }
+
+[data-folder-make] { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; border-radius: 30px; filter: drop-shadow(0 14px 34px rgba(0,0,0,.16)); animation: tercet-fold-show .14s ease-out; }
+[data-folder-make] > [data-folder-flap] { top: 78px; overflow: hidden auto; scrollbar-width: none; animation: tercet-fold-rise .34s var(--fold-go); }
+[data-folder-from] { position: absolute; left: 22px; right: 22px; top: 33px; display: flex; gap: 4px; animation: tercet-fold-show .2s .1s ease-out both; }
+[data-folder-from] > button { height: 33px; padding: 0 13px; border: 0; border-radius: 11px; background: none; color: ${C.secondary}; font-size: 14px; font-weight: 500; font-family: inherit; white-space: nowrap; cursor: pointer; }
+[data-folder-from] > button:not(:disabled):hover { background: light-dark(rgba(0,0,0,.045), rgba(255,255,255,.06)); }
+[data-folder-from] > button[aria-checked="true"], [data-folder-from] > button[aria-checked="true"]:hover { background: light-dark(rgba(0,0,0,.085), rgba(255,255,255,.13)); color: ${C.primary}; }
+[data-folder-from] > button:disabled { cursor: default; }
+[data-folder-fields] { box-sizing: border-box; min-height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 22px; animation: tercet-fold-show .22s .1s ease-out both; }
+[data-folder-rows] { flex: none; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 10px; }
+[data-folder-rows] > [data-wide] { grid-column: 1 / -1; }
+[data-folder-rows][data-swap] > * { animation: tercet-fold-show .18s ease-out; }
+[data-folder-field] { box-sizing: border-box; min-width: 0; display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 15px; border-radius: 15px; background: var(--fold-ink); font-size: 14px; line-height: 46px; cursor: text; }
+[data-folder-field] > :is(span, button) { position: relative; top: 1px; } /* 输入框里的字比旁边的低 1，跟着它走 */
+[data-folder-field] > span { flex: none; width: 70px; color: ${C.secondary}; white-space: nowrap; }
+[data-folder-field] > input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: none; color: ${C.primary}; font: inherit; text-overflow: ellipsis; }
+[data-folder-field] > input::placeholder { color: ${C.tertiary}; line-height: inherit; }
+[data-folder-field] > button { flex: none; padding: 0; border: 0; background: none; color: ${C.primary}; font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
+[data-folder-field] > button:disabled { opacity: .55; cursor: default; }
+[data-folder-field="told"] { background: none; box-shadow: inset 0 0 0 1px var(--fold-ink); cursor: default; }
+[data-folder-field="told"] > b { flex: 1; min-width: 0; max-height: 40px; overflow: auto; overflow-wrap: anywhere; line-height: 20px; font-weight: 400; color: ${C.secondary}; }
+[data-folder-say] { flex: 1 0 34px; height: 34px; display: flex; align-items: center; padding: 0 2px; font-size: 13px; line-height: 17px; color: ${C.secondary}; }
+[data-folder-say] > span { max-height: 34px; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
+[data-folder-go] { flex: none; display: flex; gap: 10px; }
+[data-folder-go] > button { flex: 1 1 0; min-width: 0; height: 46px; padding: 0 8px; border: 0; border-radius: 15px; background: var(--fold-ink); color: ${C.primary}; font-size: 15px; font-weight: 500; font-family: inherit; white-space: nowrap; cursor: pointer; transition: opacity .12s, scale .1s ease-out; }
+[data-folder-go] > button[type="submit"] { background: ${C.brand}; color: ${C.onBrand}; }
+[data-folder-go] > button:not(:disabled):hover { opacity: .86; }
+[data-folder-go] > button:not(:disabled):active { scale: .98; }
+[data-folder-go] > button:disabled { opacity: .55; cursor: default; }
+:is([data-folder-from], [data-folder-field], [data-folder-go]) > button:focus-visible { outline: 2px solid ${C.primary}; outline-offset: 2px; }
+@media (max-width: 560px) { [data-folder-rows] { grid-template-columns: minmax(0, 1fr); } }
+[data-folder-make]:not([data-at="open"]) :is([data-folder-from], [data-folder-fields]) { opacity: 0; transition: opacity .1s ease-out; animation: none; pointer-events: none; }
+[data-folder-make][data-at="closing"] { opacity: 0; transition: opacity .16s .12s ease-out; }
+[data-folder-make]:is([data-at="closing"], [data-at="landing"]) > [data-folder-flap] { top: 103px; animation: none; transition: top .34s cubic-bezier(.3,.7,.2,1); }
+[data-folder-face] { position: absolute; left: 21px; right: 12px; bottom: 39px; }
+[data-folder-face] > [data-folder-name] > b { animation: tercet-fold-drop .34s cubic-bezier(.3,.7,.2,1); }
+[data-folder-face] > [data-folder-name] > span { animation: tercet-fold-show .16s .18s ease-out both; }
+[data-folder][data-arriving="soon"] { opacity: 0; }
+[data-folder][data-arriving="here"] > [data-folder-sheet] { animation: tercet-fold-tuck .36s .05s var(--fold-go) both; }
+[data-folder][data-arriving="here"] [data-folder-state], [data-folder][data-arriving="here"] [data-folder-name] > button { animation: tercet-fold-clear .18s .02s ease-out both; }
+@keyframes tercet-fold-show { from { opacity: 0; } }
+@keyframes tercet-fold-rise { from { top: 103px; opacity: 0; } }
+@keyframes tercet-fold-drop { from { transform: translate(67px, -216px); } }
+@keyframes tercet-fold-clear { from { opacity: 0; filter: blur(4px); } }
+@keyframes tercet-fold-tuck { from { opacity: 0; translate: 0 44px; } }
+@keyframes tercet-fold-slide { from { translate: -20px 0; } }
+@media (prefers-reduced-motion: reduce) { [data-folder], [data-folder] *, [data-folder-make], [data-folder-make] * { animation: none !important; transition: none !important; } }`
+      const stillPlease = () => Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      /** 文件夹的后片：左上角凸起的那一块是画的，下面是一整块。 */
+      const FolderBack = () => h('span', { 'data-folder-back': '', 'aria-hidden': true }, h('i'), h('svg', { width: 141, height: 46 }, h('path', { d: 'M0 46V32C0 9 9 0 32 0H96C109.500 0 113 4 118.500 10.500S127.500 21 141 21V46Z' })))
+      /** 同一个轮廓的虚线，宽 w：线画在边上往里收 1，一段实一段空各约 7，首尾接得上。 */
+      const FolderDashes = (props) => { const r = props.w - 1; return h('svg', { width: props.w, height: 226, 'aria-hidden': true }, h('path', { pathLength: 2 * Math.round((props.w + 226 - 40) / 7), d: 'M1 33C1 10 10 1 33 1H96C109.500 1 113 5 118.500 11.500S127.500 22 141 22H' + (r - 32) + 'C' + (r - 9) + ' 22 ' + r + ' 31 ' + r + ' 54V193C' + r + ' 216 ' + (r - 9) + ' 225 ' + (r - 32) + ' 225H33C10 225 1 216 1 193Z' })) }
+
+      /**
+       * 新建项目：虚线的那个文件夹长大成的一张表。card() 是它在页面上的位置（滚到看不见的地方了就是空的）。
+       * onFold 开始收回去；onMade(job, existing, land) 建好了，land.to(卡片, 项目) 让它缩成那张卡片；onBusy 正在建（这时清单先别换，不然新项目会先冒出来）。
+       */
       function NewProjectDialog(props) {
-        const [source, setSource] = React.useState(props.source || 'folder')
+        const [source, setSource] = React.useState('folder')
         const [path, setPath] = React.useState('')
         const [parent, setParent] = React.useState(() => { try { return window.localStorage.getItem(PARENT_KEY) || props.defaultParent || '' } catch { return props.defaultParent || '' } })
         const [url, setUrl] = React.useState('')
         const [folderName, setFolderName] = React.useState('')
         const [name, setName] = React.useState('')
         const [goal, setGoal] = React.useState('')
+        const [at, setAt] = React.useState('open') // open → closing（取消） / made → landing（建好了）
+        const [face, setFace] = React.useState(null)
+        const [swapped, setSwapped] = React.useState(false)
         const [report, setReport] = React.useState(null)
         const [job, setJob] = React.useState(null)
         const [error, setError] = React.useState('')
-        const alive = React.useRef(true)
+        const first = React.useRef(null), where = React.useRef(null), alive = React.useRef(true), sheet = React.useRef(null)
         React.useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+        React.useEffect(() => { if (first.current) first.current.focus({ preventScroll: true }) }, [source])
+        const effect = React.useLayoutEffect || React.useEffect
+        /** 在页面上那张卡片（small）和这张表之间变大变小；out：变小。 */
+        const fly = (small, out) => {
+          const el = sheet.current, whole = el && el.parentElement, mask = whole && whole.parentElement
+          if (!el || !el.animate || stillPlease()) return Promise.resolve()
+          const here = whole.getBoundingClientRect(), how = { duration: 340, easing: 'cubic-bezier(.3,.7,.2,1)', fill: out ? 'forwards' : 'none' }
+          const big = { width: here.width + 'px', height: here.height + 'px', translate: '0 0' }, away = small ? { width: small.width + 'px', height: small.height + 'px', translate: (small.left - here.left) + 'px ' + (small.top - here.top) + 'px' } : { opacity: 0, scale: 0.96 }
+          mask.animate(out ? [{}, { backgroundColor: 'transparent' }] : [{ backgroundColor: 'transparent' }, {}], { ...how, easing: 'ease-out' })
+          return el.animate(small ? (out ? [big, away] : [away, big]) : (out ? [{ opacity: 1, scale: 1 }, away] : [away, { opacity: 1, scale: 1 }]), how).finished.catch(() => undefined)
+        }
+        effect(() => { void fly(props.card()) }, [])
         // 选好（或填好）文件夹后马上查一下能不能用
         React.useEffect(() => {
           setReport(null)
@@ -8490,73 +8588,103 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
           return () => { current = false; clearTimeout(timer) }
         }, [source, path])
 
-        const running = Boolean(job && job.state === 'running')
-        const pick = async (apply) => {
+        const running = Boolean(job && job.state === 'running'), failed = job && job.state === 'failed'
+        const existing = source === 'folder' && report && report.existing
+        // 建的时候格子都锁着，光标掉了；没建成就放回第一格，接着改
+        React.useEffect(() => { if (failed && document.activeElement === document.body && first.current) first.current.focus({ preventScroll: true }) }, [failed])
+        const edit = (set) => (value) => { setError(''); setJob(null); set(value) }
+        const pick = async (set) => {
           setError('')
-          try { const dir = await ctx.get('uiWorkspace').pickDirectory(); if (dir) apply(dir) } catch (e) { setError('打不开选文件夹的窗口：' + errorText(e) + '。可以直接把路径粘贴进来') }
+          try { const dir = await ctx.get('uiWorkspace').pickDirectory(); if (dir) edit(set)(dir) } catch (e) { setError('打不开选文件夹的窗口：' + errorText(e) + '。可以直接把路径粘贴进来') }
         }
         const target = source === 'clone' ? (folderName.trim() || repoName(url)) : folderName.trim()
-        const ready = source === 'folder' ? Boolean(report && report.ok) : Boolean(parent.trim() && target && (source === 'new' || url.trim()))
+        /** 还差哪一格没填：[那一格, 说给他听的话]。 */
+        const lacking = () => source === 'folder' ? !path.trim() && [first, '先选一个文件夹，或者把路径粘贴进来。']
+          : source === 'clone' && !(url.trim() && target) ? [first, '先填仓库地址。'] : !target ? [first, '先给文件夹起个名字。'] : !parent.trim() && [where, '先选放在哪里。']
         const sending = React.useRef(false)
         const submit = async (confirmLarge) => {
           if (sending.current) return // 连点两下只算一下
+          const lack = lacking()
+          if (lack) { setError(lack[1]); if (lack[0].current) lack[0].current.focus(); return }
+          if (source === 'folder' && report && !report.ok) { first.current.focus(); return } // 为什么不行已经写着了
           sending.current = true
-          setError(''); setJob({ state: 'running', phase: '准备中…' })
+          props.onBusy(true); setError(''); setJob({ state: 'running', phase: '准备中…' })
           try {
             const r = await postJson('/api/tercet-dsh/project-create', { source, path: source === 'folder' ? path : parent, folderName: target, url, name, goal, confirmLarge: confirmLarge === true })
             if (!r.ok) throw new Error(r.body.error || ('HTTP ' + r.status))
             let next = r.body.job
-            setJob(next)
+            if (alive.current) setJob(next)
             while (next.state === 'running') {
               await later(150)
               next = (await getJson('/api/tercet-dsh/project-job?id=' + encodeURIComponent(next.id))).job
-              if (!alive.current) return
-              setJob(next)
+              if (alive.current) setJob(next)
             }
-            if (next.state === 'failed') return
-            if (source !== 'folder') { try { window.localStorage.setItem(PARENT_KEY, parent) } catch { /* 记不住就下次再选 */ } }
-            // 左栏那一行先认成项目再进去：没认出来的那几秒里点它，DSH 会当成普通工作区打开
-            await refreshProjects()
-            await openSessionWhenKnown(next.sessionId)
-            props.onClose()
-          } catch (e) { if (alive.current) { setJob(null); setError(errorText(e)) } } finally { sending.current = false }
+            if (next.state === 'done' && source !== 'folder') { try { window.localStorage.setItem(PARENT_KEY, parent) } catch { /* 记不住就下次再选 */ } }
+            if (!alive.current) return
+            if (next.state === 'failed') { props.onBusy(false); return }
+            await props.onMade(next, Boolean(existing), {
+              fade: () => { setAt('made'); return later(110) },
+              to: (card, project) => { setFace(project); setAt('landing'); return fly(card.getBoundingClientRect(), true) },
+            })
+          } catch (e) { props.onBusy(false); if (alive.current) { setAt('open'); setJob(null); setError(errorText(e)) } } finally { sending.current = false }
         }
-        const close = () => { if (!running) props.onClose() }
-        const pathRow = (value, change, placeholder) => h('span', { style: { display: 'flex', gap: 8 } },
-          h('input', { value, placeholder, disabled: running, spellCheck: false, onChange: (e) => change(e.target.value), style: { ...inputStyle, flex: 1, minWidth: 0 } }),
-          h(Pill, { large: true, disabled: running, onClick: () => { void pick(change) } }, '选择…'))
-        const folderHint = !path.trim() ? '项目文件夹只会在你点“写回”时才被改动。'
+        const close = () => {
+          if (running || at !== 'open') return
+          if (stillPlease()) { props.onClose(); return }
+          setAt('closing'); props.onFold(); void fly(props.card(), true).then(props.onClose)
+        }
+        const field = (label, value, set, placeholder, x = {}) => h('label', { key: label, 'data-folder-field': '', 'data-wide': x.wide ? '' : undefined }, h('span', null, label),
+          h('input', { ref: x.at, value, placeholder, title: x.pick && value ? value : undefined, disabled: running || x.off, maxLength: x.max, spellCheck: false, onChange: (e) => edit(set)(e.target.value) }),
+          x.pick && h('button', { type: 'button', disabled: running, onClick: () => { void pick(set) } }, '选择…'))
+        // 「已有文件夹」少一格要填的，那一行写这个文件夹查下来怎么样
+        const told = !path.trim() ? '电脑上现成的项目，是不是 git 仓库都行。'
           : !report ? '正在检查…'
           : !report.ok ? report.error
-          : report.existing ? '这个文件夹已经是项目「' + report.existing.name + '」，会直接打开它。'
-          : (report.git ? 'git 仓库 · ' + report.git.branch + (report.git.remote ? ' · ' + report.git.remote : '') : '普通文件夹（不是 git 仓库也能用）') + (report.large ? ' · 文件很多，第一次要复制一会儿' : '')
-        const failed = job && job.state === 'failed'
-        return h(ModalFrame, { title: '新建项目', onClose: close },
-          h('div', { role: 'radiogroup', 'aria-label': '项目来源', style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 } },
-            ...SOURCES.map(s => h('button', {
-              key: s.id, type: 'button', role: 'radio', 'aria-checked': source === s.id, disabled: running, onClick: () => { setSource(s.id); setJob(null); setError('') },
-              style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '12px 14px', borderRadius: 12, textAlign: 'left', cursor: running ? 'default' : 'pointer', color: C.primary, fontFamily: 'inherit',
-                border: '1px solid ' + (source === s.id ? C.primary : C.border), background: source === s.id ? C.hover : 'transparent' },
-            }, h('span', { style: { fontSize: 14, fontWeight: 500 } }, s.title), h('span', { style: { fontSize: 12, lineHeight: 1.5, color: C.secondary } }, s.desc)))),
-          source === 'folder' && h(Field, { label: '项目文件夹', hint: folderHint, bad: Boolean(report && !report.ok) }, pathRow(path, setPath, '例如 D:\\我的项目')),
-          source === 'clone' && h(Field, { label: '仓库地址', hint: '用你电脑上 git 已有的登录；GitHub 可以只写 用户名/仓库名。' },
-            h('input', { value: url, autoFocus: true, disabled: running, spellCheck: false, placeholder: 'https://github.com/用户名/仓库名', onChange: (e) => setUrl(e.target.value), style: inputStyle })),
-          source !== 'folder' && h(Field, { label: '放在哪里' }, pathRow(parent, setParent, '例如 D:\\代码')),
-          source !== 'folder' && h(Field, { label: '文件夹名', hint: parent.trim() && target ? '会建在 ' + joinPath(parent.trim(), target) : '' },
-            h('input', { value: folderName, disabled: running, spellCheck: false, placeholder: source === 'clone' ? (repoName(url) || '默认用仓库名') : '例如 我的新项目', onChange: (e) => setFolderName(e.target.value), style: inputStyle })),
-          h(Field, { label: '项目名（可不填）' },
-            h('input', { value: name, disabled: running, maxLength: 80, placeholder: (source === 'folder' ? report && report.name : target) || '默认用文件夹名', onChange: (e) => setName(e.target.value), style: inputStyle })),
-          !(report && report.existing && source === 'folder') && h(Field, { label: '想做什么（可不填）' },
-            h('input', { value: goal, disabled: running, maxLength: 300, placeholder: '一句话，例如 把导出功能做完并能稳定用', onChange: (e) => setGoal(e.target.value), style: inputStyle })),
-          (error || failed) && h('div', { role: 'alert', style: { fontSize: 13, lineHeight: 1.6, color: C.danger, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, error || job.error),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } },
-            h('span', { 'aria-live': 'polite', style: { flex: 1, minWidth: 0, fontSize: 13, color: C.secondary } }, running ? job.phase : ''),
-            running
-              ? h(Pill, { large: true, disabled: !job.id, onClick: () => { void postJson('/api/tercet-dsh/project-cancel', { id: job.id }) } }, '停止')
-              : h(Pill, { large: true, onClick: close }, '取消'),
-            failed && job.needsConfirm === 'large'
-              ? h(Pill, { primary: true, large: true, onClick: () => { void submit(true) } }, '仍然建成项目')
-              : h(Pill, { primary: true, large: true, disabled: running || !ready, onClick: () => { void submit(false) } }, running ? '正在创建…' : report && report.existing && source === 'folder' ? '打开项目' : '创建项目')))
+          : existing ? '已经是项目「' + existing.name + '」，会直接打开它。'
+          : (report.git ? 'git 仓库 · ' + report.git.branch + (report.git.remote ? ' · ' + report.git.remote : '') : '普通文件夹，不是 git 仓库也能用') + (report.large ? ' · 文件很多，第一次要复制一会儿' : '')
+        const hint = source === 'folder' ? '点“写回”之前，不会动你的文件夹。'
+          : parent.trim() && target ? '会建在 ' + joinPath(parent.trim(), target)
+          : source === 'clone' ? '用你电脑上 git 已有的登录；GitHub 可以只写 用户名/仓库名。' : '从零开始，新建一个文件夹。'
+        const wrong = error || (failed && job.error), large = failed && job.needsConfirm === 'large', bad = Boolean(report && !report.ok)
+        return h(Dialog, { label: '新建项目', onClose: running ? undefined : close, style: { width: 600, height: 380, overflow: 'visible', boxShadow: 'none', position: 'relative' } },
+          h('form', { ref: sheet, 'data-folder-make': '', 'data-at': at, onSubmit: (e) => { e.preventDefault(); void submit(Boolean(large)) } },
+            h(FolderBack),
+            h('div', { role: 'radiogroup', 'aria-label': '项目来源', 'data-folder-from': '' },
+              ...SOURCES.map(s => h('button', { key: s.id, type: 'button', role: 'radio', 'aria-checked': source === s.id, title: s.desc, disabled: running, onClick: () => { setSwapped(true); edit(setSource)(s.id) } }, s.title))),
+            h('div', { 'data-folder-flap': '' },
+              h('div', { 'data-folder-fields': '' },
+                h('div', { key: source, 'data-folder-rows': '', 'data-swap': swapped ? '' : undefined },
+                  source === 'folder' && field('项目文件夹', path, setPath, '例如 D:\\我的项目', { at: first, pick: true, wide: true }),
+                  source === 'folder' && h('div', { 'data-folder-field': 'told', 'data-wide': '' }, h('b', { role: bad ? 'alert' : undefined, 'aria-live': bad ? undefined : 'polite', style: bad ? { color: C.danger } : undefined }, told)),
+                  source === 'clone' && field('仓库地址', url, setUrl, 'https://github.com/用户名/仓库名', { at: first, wide: true }),
+                  source === 'new' && field('文件夹名', folderName, setFolderName, '例如 我的新项目', { at: first, wide: true }),
+                  source !== 'folder' && field('放在哪里', parent, setParent, '例如 D:\\代码', { at: where, pick: true, wide: source === 'new' }),
+                  source === 'clone' && field('文件夹名', folderName, setFolderName, repoName(url) || '默认用仓库名')),
+                h('div', { 'data-folder-rows': '' },
+                  field('项目名', name, setName, (source === 'folder' ? report && report.name : target) || '默认用文件夹名', { max: 80 }),
+                  field('想做什么', existing ? '' : goal, setGoal, existing ? '打开已有的，不用填' : '一句话，可不填', { max: 300, off: Boolean(existing) })),
+                h('div', { 'data-folder-say': '' }, h('span', { role: wrong ? 'alert' : undefined, 'aria-live': wrong ? undefined : 'polite', style: wrong ? { color: C.danger } : undefined }, running ? job.phase : wrong || hint)),
+                h('div', { 'data-folder-go': '' },
+                  h('button', { type: 'submit', disabled: running }, running ? '正在创建…' : large ? '仍然建成项目' : existing ? '打开项目' : '创建项目'),
+                  running
+                    ? h('button', { type: 'button', disabled: !job.id, onClick: () => { void postJson('/api/tercet-dsh/project-cancel', { id: job.id }) } }, '停止')
+                    : h('button', { type: 'button', onClick: close }, '取消'))),
+              face && h('div', { 'data-folder-face': '' }, h('div', { 'data-folder-name': '' }, h('span', { style: { flex: 'none', color: C.secondary } }, h(ProjectIcon, { id: face.icon })), h('b', null, face.name))))))
+      }
+
+      /** 虚线的那个文件夹：点一下，它从原处长大成新建项目的表。gone：正开着，原处空着；entering：上一个刚变成项目，这一个从它旁边滑出来。 */
+      function NewProjectFolder(props) {
+        const root = React.useRef(null), [width, setWidth] = React.useState(308), effect = React.useLayoutEffect || React.useEffect
+        effect(() => {
+          const look = () => { if (root.current && root.current.offsetWidth) setWidth(root.current.offsetWidth) }
+          look()
+          if (typeof ResizeObserver !== 'function') return undefined
+          const see = new ResizeObserver(look); see.observe(root.current)
+          return () => see.disconnect()
+        }, [])
+        return h('div', { ref: root, 'data-folder': 'new', 'data-gone': props.gone ? '' : undefined, 'data-entering': props.entering ? '' : undefined },
+          h(FolderDashes, { w: width }),
+          h('button', { type: 'button', 'data-folder-open': '', onClick: props.onOpen }, Svg({ size: 21, stroke: 2.2, style: { marginLeft: -1.5 } }, h('path', { d: 'M12 3.5v17M3.5 12h17' })), '新建项目'))
       }
 
       function RemoveProjectDialog(props) {
@@ -9050,10 +9178,12 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const IconFolder = (size) => Svg({ size: size || 18, stroke: 1.7 }, h('path', { d: 'M3 7.5a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' }))
       const IconBranch = () => Svg({ size: 13, stroke: 1.8 }, h('circle', { cx: 7, cy: 5.5, r: 2.2 }), h('circle', { cx: 7, cy: 18.5, r: 2.2 }), h('circle', { cx: 17, cy: 8.5, r: 2.2 }), h('path', { d: 'M7 7.7v8.6M17 10.7c0 3.6-10 2-10 5.6' }))
 
+      /** 项目卡片「⋯」的菜单：贴着那个按钮，按窗口摆，不会被旁边的文件夹盖住。 */
+      function CardMenu(props) { useCloseOnMove(props.onClose); return h(MenuBox, { at: props.at }, ...[].concat(props.children)) }
+
       function ProjectCardView(props) {
-        const p = props.project
-        const [hover, setHover] = React.useState(false)
-        const [menu, setMenu] = React.useState(false)
+        const p = props.project, root = React.useRef(null)
+        const [menu, setMenu] = React.useState(false) // 开着时是「⋯」在窗口里的位置
         const [editing, setEditing] = React.useState(false)
         const [draft, setDraft] = React.useState('')
         useCloseOnOutside(menu, setMenu)
@@ -9070,34 +9200,35 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
           style: { display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', border: 'none', borderRadius: 8, background: 'transparent', cursor: 'pointer', fontSize: 13, fontFamily: 'inherit', color: danger ? C.danger : C.primary, whiteSpace: 'nowrap' },
         }, label)
         const open = () => { if (!editing && !props.busy) props.onOpen() }
+        const where = p.git ? p.git.branch + (p.git.remote ? ' · ' + p.git.remote.replace(/^[a-z+]+:\/\//i, '').replace(/\.git$/i, '') : '') : '普通文件夹'
         return h('div', {
-          role: 'button', tabIndex: 0, 'aria-label': '打开项目 ' + p.name, onClick: open,
+          ref: root, role: 'button', tabIndex: 0, 'aria-label': '打开项目 ' + p.name, 'aria-busy': props.busy || undefined, 'data-folder': 'card', 'data-arriving': props.arriving || undefined, onClick: open,
           onKeyDown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open() } },
-          onMouseEnter: () => setHover(true), onMouseLeave: () => setHover(false),
-          style: { position: 'relative', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0, padding: '16px 16px 14px', borderRadius: 16, cursor: 'pointer', border: '1px solid ' + C.border, background: hover ? C.hover : C.card, opacity: props.busy ? 0.6 : 1 },
         },
-        // 项目里有分支在等你、你还没看：和右栏那一行同一个圆点，对着项目名那一行（上边距 16、行高 28）
-        p.threads.some(t => t.unread) && h(UnreadDot, { left: 5, top: 27 }),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minHeight: 28 } },
-          h('span', { style: { flex: 'none', color: iconColorOf(p.iconColor) || C.secondary } }, h(ProjectIcon, { id: p.icon })),
-          editing
-            ? h('input', {
-              autoFocus: true, value: draft, maxLength: 80, 'aria-label': '项目名', onClick: (e) => e.stopPropagation(), onChange: (e) => setDraft(e.target.value), onBlur: () => { void rename() },
-              onKeyDown: (e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(p.name); setEditing(false) } },
-              style: { ...inputStyle, height: 28, flex: 1, minWidth: 0 },
-            })
-            : h('span', { style: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: 500, color: C.primary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.name),
-          h(MoreButton, { active: menu, onClick: () => setMenu(!menu) })),
-        h('div', { title: p.liveFolder, style: { fontSize: 12, color: p.exists ? C.tertiary : C.danger, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.exists ? p.liveFolder : '文件夹不见了：' + p.liveFolder),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, minHeight: 18, fontSize: 12, color: C.secondary, minWidth: 0 } },
-          p.git ? IconBranch() : null,
-          h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.git ? p.git.branch + (p.git.remote ? ' · ' + p.git.remote.replace(/^[a-z+]+:\/\//i, '').replace(/\.git$/i, '') : '') : '普通文件夹')),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: C.tertiary } },
-          h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-            count.review + count.confirm > 0 && h('span', { style: { color: C.danger, fontWeight: 500 } }, (count.review + count.confirm) + ' 个在等你' + (parts.length ? ' · ' : '')),
-            parts.join(' · ') || (count.review + count.confirm ? '' : '还没有分支')),
-          h('span', { style: { flex: 'none' } }, ago(p.updatedAt))),
-        menu && h(MenuBox, { right: 12, top: 48 },
+        h(FolderBack),
+        // 文件夹里插着的那张纸：在哪、是哪个仓库
+        h('div', { 'data-folder-sheet': '' },
+          h('div', { title: p.liveFolder, style: p.exists ? undefined : { color: C.danger } }, h('span', null, p.exists ? p.liveFolder : '文件夹不见了：' + p.liveFolder)),
+          h('div', { title: where }, p.git ? IconBranch() : null, h('span', null, where))),
+        h('div', { 'data-folder-flap': '' },
+          // 项目里有分支在等你、你还没看：和右栏那一行同一个圆点，对着项目名那一行（离底 19 + 20，行高 28）
+          p.threads.some(t => t.unread) && h(UnreadDot, { left: 9, top: 'calc(100% - 56px)' }),
+          h('div', { 'data-folder-name': '' },
+            h('span', { style: { flex: 'none', color: iconColorOf(p.iconColor) || C.secondary } }, h(ProjectIcon, { id: p.icon })),
+            editing
+              ? h('input', {
+                autoFocus: true, value: draft, maxLength: 80, 'aria-label': '项目名', onClick: (e) => e.stopPropagation(), onChange: (e) => setDraft(e.target.value), onBlur: () => { void rename() },
+                onKeyDown: (e) => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { setDraft(p.name); setEditing(false) } },
+                style: { ...inputStyle, height: 28, flex: 1, minWidth: 0 },
+              })
+              : h('b', { title: p.name }, p.name),
+            h(MoreButton, { active: Boolean(menu), onClick: () => setMenu(!menu && root.current.querySelector('[data-folder-name] > button').getBoundingClientRect()) })),
+          h('div', { 'data-folder-state': '' },
+            h('span', null,
+              count.review + count.confirm > 0 && h('span', { style: { color: C.danger, fontWeight: 500 } }, (count.review + count.confirm) + ' 个在等你' + (parts.length ? ' · ' : '')),
+              parts.join(' · ') || (count.review + count.confirm ? '' : '还没有分支')),
+            h('span', { style: { flex: 'none' } }, ago(p.updatedAt)))),
+        menu && h(CardMenu, { at: { left: menu.left, right: menu.right, top: menu.top, bottom: menu.bottom, end: true }, onClose: () => setMenu(false) },
         item('打开', props.onOpen),
         item('重命名', () => { setDraft(p.name); setEditing(true) }),
         item('项目设置', () => { openProjectSettings(p.id) }),
@@ -9129,13 +9260,19 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const [note, setNoteState] = React.useState(() => projectsNote)
         const setNote = (text) => { projectsNote = text; setNoteState(text) } // 页面被重新打开一次，话也还在
         const [query, setQuery] = React.useState('')
-        const [creating, setCreating] = React.useState(null) // 新建对话框一开始选哪种来源
+        const [creating, setCreating] = React.useState(false) // 新建项目的那张表开着
+        const [folding, setFolding] = React.useState(false) // 取消了，正在缩回去
+        const [arrived, setArrived] = React.useState('') // 刚在这里建好的那个项目：先留在虚线文件夹原来的位置
+        const [landed, setLanded] = React.useState(false)
+        const grid = React.useRef(null), opener = React.useRef(null)
+        const making = React.useRef(false) // 正在建：清单先不换，不然新项目会先在前面冒出来
         const [removing, setRemoving] = React.useState(null)
         const [opening, setOpening] = React.useState('')
         const [enabling, setEnabling] = React.useState(false)
         const [showArchived, setShowArchived] = React.useState(false)
         const refresh = React.useCallback(async () => {
-          try { const next = await getJson('/api/tercet-dsh/projects'); setProjectIndex(next.projects); setData(next); setError('') } catch (e) { setError('读不到项目：' + errorText(e)) }
+          if (making.current) return
+          try { const next = await getJson('/api/tercet-dsh/projects'); if (making.current) return; setProjectIndex(next.projects); setData(next); setError('') } catch (e) { setError('读不到项目：' + errorText(e)) }
         }, [])
         React.useEffect(() => {
           let alive = true, timer
@@ -9152,6 +9289,28 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
             if (!r.ok) throw new Error(r.body.error || ('HTTP ' + r.status))
             await openSessionWhenKnown(r.body.sessionId)
           } catch (e) { setNote('打不开「' + p.name + '」：' + errorText(e)) } finally { setOpening('') }
+        }
+        /** 虚线文件夹（或者刚建好的那张卡片）现在在哪；滚到看不见的地方了就是空的。 */
+        const spot = () => { const el = grid.current && grid.current.querySelector('[data-folder="new"]'), b = el && el.getBoundingClientRect(); return b && b.top >= 0 && b.bottom <= window.innerHeight ? b : null }
+        const create = () => { opener.current = document.activeElement; setQuery(''); setShowArchived(false); setArrived(''); setLanded(false); setCreating(true) }
+        const made = async (job, existing, land) => {
+          // 左栏那一行先认成项目再进去：没认出来的那几秒里点它，DSH 会当成普通工作区打开
+          const known = refreshProjects()
+          if (!existing && !stillPlease()) {
+            const [next] = await Promise.all([getJson('/api/tercet-dsh/projects').catch(() => null), known, land.fade()])
+            const mine = next && next.projects.find(p => p.id === job.projectId)
+            if (mine) {
+              setProjectIndex(next.projects); setArrived(mine.id); setData(next)
+              await later(40)
+              const card = grid.current && grid.current.querySelector('[data-arriving]')
+              if (card) { card.scrollIntoView({ block: 'nearest' }); await land.to(card, mine) }
+            }
+            setLanded(true); setCreating(false)
+            await later(420) // 旁边滑出新的虚线文件夹，再进项目
+          }
+          await known
+          try { await openSessionWhenKnown(job.sessionId) } catch (e) { setNote('项目建好了，但没能直接打开，点它的卡片进去：' + errorText(e)) }
+          making.current = false; setCreating(false); void refresh()
         }
         const archive = async (p) => {
           const no = await archiveProject(p)
@@ -9173,14 +9332,17 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const q = query.trim().toLowerCase()
         const hidden = projects.filter(p => p.archived)
         const shown = projects.filter(p => Boolean(p.archived) === showArchived && (!q || [p.name, p.liveFolder, (p.git && p.git.remote) || ''].some(s => s.toLowerCase().includes(q))))
+        if (arrived) shown.sort((a, b) => (a.id === arrived) - (b.id === arrived)) // 别的先后不变
+        const adding = Boolean(data || creating) && !showArchived && !q
         const need = data && data.essentials
         const banner = (text, action) => h('div', { role: 'status', style: { display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', borderRadius: 12, border: '1px solid ' + C.border, background: C.hover, fontSize: 13, lineHeight: 1.6, color: C.primary } }, h('span', { style: { flex: 1, minWidth: 0 } }, text), action)
         return h('div', { 'data-tercet-dsh-projects': '', style: { width: '100%', height: '100%', overflowY: 'auto', background: C.base, color: C.primary, fontSize: 14, lineHeight: 1.6 } },
+          h('style', null, FOLDER_CSS),
           h('div', { style: { maxWidth: 1056, margin: '0 auto', padding: '28px clamp(20px, 4vw, 48px) 48px', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 20 } },
             h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 } },
               h('h1', { style: { flex: 1, minWidth: 0, margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 } }, '项目'),
               h(IconButton, { title: '设置 / 自检', onClick: openSetup }, IconGear()),
-              h(Pill, { primary: true, large: true, onClick: () => setCreating('folder') }, Svg({ size: 15, stroke: 2.2 }, h('path', { d: 'M12 5v14M5 12h14' })), '新建项目')),
+              h(Pill, { primary: true, large: true, onClick: create }, Svg({ size: 15, stroke: 2.2 }, h('path', { d: 'M12 5v14M5 12h14' })), '新建项目')),
             data && data.notice && banner(data.notice),
             data && data.door && banner(data.door),
             need && !need.git && banner('没找到 git 2.43 或更新的版本，项目建不起来。装好 git（git-scm.com）后重开 DeepSeek Harness。'),
@@ -9189,17 +9351,13 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
             note && banner(note, h(TextButton, { onClick: () => setNote('') }, '知道了')),
             projects.length > 0 && h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } }, h(SearchBox, { value: query, onChange: setQuery, placeholder: '搜索项目' }), (hidden.length > 0 || showArchived) && h(TextButton, { onClick: () => setShowArchived(!showArchived) }, showArchived ? '返回' : '已归档 ' + hidden.length)),
             !data && h('div', { style: { fontSize: 13, color: error ? C.danger : C.secondary } }, error || '正在读取…'),
-            data && projects.length === 0 && h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 24 } },
-              h('div', { style: { fontSize: 14, color: C.secondary } }, '还没有项目。选一种方式开始：'),
-              h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 } },
-                ...SOURCES.map(s => h('button', {
-                  key: s.id, type: 'button', onClick: () => setCreating(s.id),
-                  style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '18px 18px', borderRadius: 16, textAlign: 'left', cursor: 'pointer', border: '1px solid ' + C.border, background: C.card, color: C.primary, fontFamily: 'inherit' },
-                }, h('span', { style: { fontSize: 15, fontWeight: 500 } }, s.title), h('span', { style: { fontSize: 13, lineHeight: 1.6, color: C.secondary } }, s.desc))))),
-            shown.length > 0 && h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 } },
-              ...shown.map(p => h(ProjectCardView, { key: p.id, project: p, busy: opening === p.id, onOpen: () => { void open(p) }, onRemove: () => setRemoving(p), onArchive: () => { void archive(p) }, onChanged: () => { void refresh() }, onError: setNote }))),
-            projects.length > 0 && shown.length === 0 && h('div', { style: { fontSize: 13, color: C.secondary } }, q ? '没有找到匹配的项目。' : showArchived ? '没有归档的项目。' : '项目都归档了，点上面的「已归档」查看。')),
-          creating && h(NewProjectDialog, { source: creating, defaultParent: data && data.defaultParent, onClose: () => { setCreating(null); void refresh() } }),
+            data && projects.length === 0 && h('div', { style: { fontSize: 14, color: C.secondary } }, '还没有项目。可以选一个已有文件夹，也可以克隆仓库，或者从空文件夹开始。'),
+            projects.length > 0 && shown.length === 0 && h('div', { style: { fontSize: 13, color: C.secondary } }, q ? '没有找到匹配的项目。' : showArchived ? '没有归档的项目。' : '项目都归档了，点上面的「已归档」查看。'),
+            (shown.length > 0 || adding) && h('div', { ref: grid, style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '20px 18px', alignItems: 'start' } },
+              ...shown.map(p => h(ProjectCardView, { key: p.id, project: p, busy: opening === p.id, arriving: arrived === p.id && (landed ? 'here' : 'soon'), onOpen: () => { void open(p) }, onRemove: () => setRemoving(p), onArchive: () => { void archive(p) }, onChanged: () => { void refresh() }, onError: setNote })),
+              // key 跟着刚建好的那个变：建好以后换一个全新的，从旁边滑出来
+              adding && h(NewProjectFolder, { key: 'new ' + arrived, gone: creating && !folding && !arrived, entering: Boolean(arrived), onOpen: create }))),
+          creating && h(NewProjectDialog, { defaultParent: data && data.defaultParent, card: spot, onFold: () => setFolding(true), onClose: () => { setCreating(false); setFolding(false); setTimeout(() => { if (document.activeElement === document.body && opener.current && opener.current.isConnected) opener.current.focus({ preventScroll: true }) }) }, onMade: made, onBusy: (on) => { making.current = on } }),
           removing && h(RemoveProjectDialog, { project: removing, onClose: () => setRemoving(null), onDone: (text) => { stayOnProjects(); setRemoving(null); setNote(text); void refresh() } }))
       }
 

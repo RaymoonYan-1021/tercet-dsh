@@ -1481,7 +1481,7 @@ describe('client.js', () => {
     }
     expect(page(false)).toEqual([])
     expect(page(true)).toHaveLength(1)
-    expect(page(true)[0]).toContain('left:5px;top:27px')
+    expect(page(true)[0]).toContain('left:9px;top:calc(100% - 56px)')
   })
 
   it('系统通知：页面一打开就把还没弹过的弹出来，不丢第一次；点通知打开那个项目，右栏点开那个分支', async () => {
