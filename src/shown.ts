@@ -3,17 +3,20 @@
  *  - 登记在分支上（ThreadRecord.shown），只有标题、路径这些，最多 SHOWN_MAX 条，满了先挤最旧的网页，再挤最旧的别的；文档、他亲手改过的不挤。不算分支有了新动静：不改状态、不叫醒谁、不算交付、不进给模型看的东西。
  *  - 文档的正文存在它自己的文件夹里（papers.ts）。0.2.38 以前没有文件的长文字不另存：正文在对话记录里那一次工具调用的参数里，第一次打开时才照它补出文件夹（text）。
  *  - 分支用工具看网页时，插件自己记一张（browsed）：一轮只有一张，跟着换成最后看的那个。只看工具的参数，不看结果；网址只给界面。
+ *  - 交的文件另存一份（kept，在 givenRoot 里，不在副本里）：副本收走、分支删掉、写没写回，卡片都还看得了、下得到；以后原来那个文件改了，这张卡片还是交的时候那一份。
+ *    能在大页面里直接改的文字、带着别的文件才看得了的网页不照这一份看（LIVE）：它们一直是最新的，副本不在了才用这一份顶上。超了上限不存，不为新的删旧的；只有他拿掉卡片、移除项目时才删。
  *  - 文件只收这个分支的副本和项目文件夹里的（locate：先比写法、再比真实位置，外面的连碰都不碰）。这里只给界面文字：文件开头的一段，网页也只当文字给，由界面放进不跑脚本的框里。图片的字节走 DSH 自己的接口。
  */
 import { randomUUID } from 'node:crypto'
-import { open, realpath, stat } from 'node:fs/promises'
+import { copyFile, mkdir, open, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join, relative, resolve } from 'node:path'
 import type { CardView } from './docs.js'
 import { visitedUrl } from './kid-status.js'
 import { log } from './log.js'
-import { UserFacingError, type ThreadsService } from './service.js'
+import { dshHome, UserFacingError, type ThreadsService } from './service.js'
 import type { HostAgent, ImageBlock, ShownRecord, ThreadProject, ThreadRecord } from './types.js'
 import { isInside } from './util.js'
+import { zip } from './zip.js'
 
 /** 一个分支最多记这么多张。 */
 export const SHOWN_MAX = 40
@@ -26,6 +29,15 @@ const HEAD_MAX = 400, HEAD_BYTES = 8 * 1024, PAGE_BYTES = 256 * 1024
 const VIEWED = /^\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif|mp4|m4v|webm|mov|mp3|wav|m4a|aac|ogg|oga|opus|flac|weba|pdf|docx?|xlsx?|pptx?)$/i
 const WEB_PAGE = /^\.html?$/i, MEDIA = /^\.(?:mp4|m4v|webm|mov|mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)$/i
 const PICTURE = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+/** 交给用户的文件另存在哪：<DSH 数据目录>\tercet-dsh-given\<项目>\<卡片>\<文件名>。 */
+export const givenRoot = (projectId: string): string => join(dshHome(), 'tercet-dsh-given', projectId)
+/** 一个文件最多另存这么大；一个项目一共最多这么多。 */
+const GIVEN_FILE_MAX = 300 * 1024 * 1024, GIVEN_PROJECT_MAX = 3 * 1024 * 1024 * 1024
+/** 这几种平时不照另存的那一份看：能直接改的文字、带着别的文件才看得了的网页和矢量图。 */
+const LIVE = /^\.(?:md|markdown|txt|html?|svg)$/i
+/** 交一个文件夹时打成压缩包：最多这么多个文件、一共这么大。压缩包点开最多列这么多项。 */
+const PACK_FILES = 2000, PACK_BYTES = 100 * 1024 * 1024, ZIP_LISTED = 500
+const mb = (n: number): string => Math.round(n / 1024 / 1024) + ' MB'
 
 /** 标题收成一行，太长的截掉。 */
 export const oneLine = (title: string): string => [...title.replace(/\s+/g, ' ').trim()].slice(0, TITLE_MAX).join('')
@@ -58,18 +70,29 @@ export class Shown {
     const t = agent && this.service.threadOfSession(agent.id), project = t && this.service.projects.get(t.projectId)
     if (!agent || !t || !project) return '没放：只有项目里的分支能放。'
     const at = this.stamp() // 一叫就记，后面查文件谁快谁慢不影响先后
-    const title = oneLine(input.title), path = resolve(t.worktreePath ?? project.workRepo, input.path), real = await this.locate(path, rootsOf(t, project))
+    const title = oneLine(input.title), roots = rootsOf(t, project)
+    let path = resolve(t.worktreePath ?? project.workRepo, input.path), real = await this.locate(path, roots)
     if (real === 'outside') return '没放：这个文件不在你的副本里，也不在项目文件夹里。先把它放进你的副本，再交。'
-    if (real === 'gone') return `没放：没有这个文件：${input.path}。先写好，再交；文件夹不能交。`
+    // 交的是一个文件夹：打成一个压缩包再交
+    if (real === 'gone' && await this.folderAt(path, roots)) {
+      const packed = await this.pack(path)
+      if (packed.why) return `没放：${packed.why}`
+      path = packed.path!; real = await this.locate(path, roots)
+    }
+    if (real === 'gone' || real === 'outside') return `没放：没有这个文件：${input.path}。先写好，再交。`
+    if (!(await stat(real.path)).size) return `没放：${input.path} 是空的（0 字节）。先把内容写进去，确认打得开，再交。`
     const raw = !VIEWED.test(extname(path)) && await headOf(path, HEAD_BYTES).catch(() => '') === undefined
     const { turn, messageId } = this.whereOf(agent, callId), now = this.fresh.get(t.id), same = now?.turn === turn && turn !== undefined ? now : undefined
     // 同一轮里又交了一次同一个文件（改过以后再交）：还是那一张，只换标题
     const again = t.shown?.find(x => x.path === path && same?.ids.includes(x.id)), item: ShownRecord = again ? { ...again, title } : { id: randomUUID(), kind: 'file', title, at, ...messageId ? { messageId } : {}, path, ...raw ? { raw } : {} }
+    const kept = await this.keep(project.id, item.id, real.path)
+    if (kept.path) item.kept = kept.path
     await this.add(t.id, item)
     if (turn !== undefined && !again) this.join(t.id, turn, item.id)
     await this.service.outputs.placed(t, item, turn)
-    log.info('给用户看的卡片', `${t.name} 放了一张`, { 标题: title, 文件: path })
-    return '已放成卡片，用户看得到，点开就能看全。卡片显示在你这条回复的下面。回复里说一两句就好（不能什么都不说），不要把内容再写一遍。只是做给他看的，到这里就算做完，不用交付；做的时候用的脚本、中间文件删掉。'
+    log.info('给用户看的卡片', `${t.name} 放了一张`, { 标题: title, 文件: path, ...kept.why ? { 没另存: kept.why } : {} })
+    return '已放成卡片，交给用户了：卡片在你这条回复的下面，他点开就能看，鼠标移上去就能直接下载，不用写回项目。回复里用一两句话说是什么（不能什么都不说），不要把内容再写一遍，不要写完整路径，也不要让他先写回项目。只是做给他看、给他拿走的，到这里就算做完，不用交付；做的时候用的脚本、中间文件删掉。'
+      + (kept.why ? `\n注意：${kept.why}，这张卡片指着的是你副本里的那个文件；副本以后收走了它就下不到了，在回复里提醒他先下载。` : '')
   }
   /** 分支新写了一份文档（docs.ts）：文件夹备好了才登记，编号是它的文件夹名。at 是它叫这个工具的时候。 */
   async placeDoc(agent: HostAgent, t: ThreadRecord, callId: string, doc: { id: string; title: string; at: string }, ready: (record: ShownRecord) => Promise<void>): Promise<void> {
@@ -160,9 +183,13 @@ export class Shown {
   /** 登记里的一张 → 给界面的样子。右栏的「产出」（outputs.ts）也用它。 */
   one(t: ThreadRecord, record: ShownRecord): ShownView {
     const { id, kind, title, path, url, shot, at, messageId, raw } = record
-    const project = path && t.copyAway?.head ? this.service.projects.get(t.projectId) : undefined, rev = this.service.papers.editable(t, { kind, path }) ? this.service.papers.rev(t.id, { id, path }) ?? null : undefined
+    // 另存的那一份：平时就照它看、照它下；能直接改的文字和网页要等副本不在了才用它
+    const rel = path && t.worktreePath && isInside(t.worktreePath, path) ? relative(t.worktreePath, path).replace(/\\/g, '/').toLowerCase() : undefined
+    const landed = rel !== undefined && Boolean(t.package?.landed) && !t.package!.undone && t.package!.paths.some(p => p.toLowerCase() === rel)
+    const given = path && record.kept && (!LIVE.test(extname(path)) || ((Boolean(t.copyAway?.head) || !t.worktreePath) && !landed)) ? record.kept : undefined
+    const project = path && !given && t.copyAway?.head ? this.service.projects.get(t.projectId) : undefined, rev = !given && this.service.papers.editable(t, { kind, path }) ? this.service.papers.rev(t.id, { id, path }) ?? null : undefined
     return {
-      id, kind, title, ...url ? { url } : {}, ...shot === undefined ? {} : { shot: shot?.attachmentId ?? '' }, ...path ? { path: project && t.worktreePath && isInside(t.worktreePath, path) ? join(project.liveFolder, relative(t.worktreePath, path)) : path } : {}, at, ...messageId ? { messageId } : {}, ...raw ? { raw } : {}, ...rev === undefined ? {} : { edits: true as const, ...rev === null ? {} : { rev } }, ...kind === 'text' ? this.service.docs.card(t, record) : {},
+      id, kind, title, ...url ? { url } : {}, ...shot === undefined ? {} : { shot: shot?.attachmentId ?? '' }, ...path ? { path: given ?? (project && t.worktreePath && isInside(t.worktreePath, path) ? join(project.liveFolder, relative(t.worktreePath, path)) : path) } : {}, at, ...messageId ? { messageId } : {}, ...raw ? { raw } : {}, ...rev === undefined ? {} : { edits: true as const, ...rev === null ? {} : { rev } }, ...kind === 'text' ? this.service.docs.card(t, record) : {},
     }
   }
   /** 正开着的这一轮里交的那几张；这一轮结束了就没有。 */
@@ -192,6 +219,7 @@ export class Shown {
     if (fresh) fresh.ids = fresh.ids.filter(x => x !== id)
     if (this.service.threads.get(t.id)) await this.service.threads.update(t.id, cur => ({ ...cur, shown: cur.shown?.filter(x => x.id !== id) }))
     await this.service.outputs.cardGone(t, record)
+    if (record.kept) await this.drop(join(givenRoot(t.projectId), record.id), '他拿掉了这张卡片')
     await this.service.papers.gone(t.shown?.some(x => x.id === id) ? t : { ...t, shown: [record] }, id)
     log.info('给用户看的卡片', `${t.name}：用户拿掉了一张`, record.path ? { 文件: record.path } : { 种类: record.kind })
   }
@@ -245,6 +273,92 @@ export class Shown {
     return /<(?:svg|img|table)\b/i.test(words) || words.replace(/<[^>]*>|&nbsp;|\s/g, '') ? { html: text } : {}
   }
 
+  /** 另存一份。存到了哪；没存成的给原因（why），卡片照旧指着原来那个。先写到旁边再改名：复制到一半断了，不留下坏的。从不往外抛。 */
+  private async keep(projectId: string, id: string, from: string): Promise<{ path?: string; why?: string }> {
+    const dir = join(givenRoot(projectId), id), to = join(dir, basename(from)), half = to + '.part'
+    try {
+      const size = (await stat(from)).size
+      if (size > GIVEN_FILE_MAX) return { why: `文件超过 ${mb(GIVEN_FILE_MAX)}，没有另存` }
+      if (await sizeUnder(givenRoot(projectId)) + size > GIVEN_PROJECT_MAX) return { why: `这个项目另存的文件已经有 ${mb(GIVEN_PROJECT_MAX)} 了，没有再存` }
+      await mkdir(dir, { recursive: true })
+      await copyFile(from, half); await rename(half, to)
+      return { path: to }
+    } catch (error) {
+      await rm(half, { force: true }).catch(() => undefined)
+      log.warn('给用户看的卡片', '交的文件没能另存一份，卡片照旧指着原来那个', error, { 文件: from })
+      return { why: '另存没成（' + ((error as { code?: string }).code === 'ENOSPC' ? '磁盘空间不够' : '写不进去') + '）' }
+    }
+  }
+  /** 删掉另存的东西：只删 tercet-dsh-given 里面的。 */
+  private async drop(path: string, why: string): Promise<void> {
+    const home = join(dshHome(), 'tercet-dsh-given')
+    if (!isInside(home, path) || resolve(path) === resolve(home)) return
+    await rm(path, { recursive: true, force: true }).catch(error => log.warn('给用户看的卡片', `${why}，另存的那一份没删成，留在盘上`, error, { 位置: path }))
+  }
+  /** 移除了项目：它另存的都删掉。 */
+  async projectGone(projectId: string): Promise<void> { if (projectId) await this.drop(givenRoot(projectId), '项目移除了') }
+
+  /** 是不是自己地盘里的一个文件夹（和 locate 一样先比写法、再比真实位置）。 */
+  private async folderAt(path: string, roots: readonly string[]): Promise<boolean> {
+    if (!roots.some(root => isInside(root, path))) return false
+    try {
+      const real = await realpath(path), homes = await Promise.all(roots.map(root => realpath(root).catch(() => undefined)))
+      return homes.some(home => home !== undefined && isInside(home, real)) && (await stat(real)).isDirectory()
+    } catch { return false }
+  }
+  /** 把一个文件夹打成压缩包，放在它旁边（<文件夹名>.zip）。太多、太大、已经有同名的，给原因。 */
+  private async pack(folder: string): Promise<{ path?: string; why?: string }> {
+    const target = folder.replace(/[\\/]+$/, '') + '.zip', entries: Array<{ name: string; bytes: Uint8Array }> = []
+    if (await stat(target).then(() => true, () => false)) return { why: `旁边已经有 ${basename(target)}：直接交它，或者先把它删掉再交这个文件夹。` }
+    let bytes = 0
+    const walk = async (dir: string, prefix: string): Promise<string | undefined> => {
+      for (const e of await readdir(dir, { withFileTypes: true })) {
+        const at = join(dir, e.name), name = prefix + e.name
+        if (e.isDirectory()) { const why = await walk(at, name + '/'); if (why) return why; continue }
+        if (!e.isFile()) continue
+        const data = await open(at, 'r').then(async (f) => { try { return await f.readFile() } finally { await f.close() } })
+        if (entries.length + 1 > PACK_FILES || (bytes += data.length) > PACK_BYTES) return `这个文件夹太大（超过 ${PACK_FILES} 个文件或 ${mb(PACK_BYTES)}），打不成一个压缩包：自己先压好，再交那个压缩包。`
+        entries.push({ name, bytes: data })
+      }
+      return undefined
+    }
+    try {
+      const why = await walk(folder, '')
+      if (why) return { why }
+      if (!entries.length) return { why: '这个文件夹是空的，没有东西可交。' }
+      await writeFile(target, zip(entries))
+      return { path: target }
+    } catch (error) { log.warn('给用户看的卡片', '没能把文件夹打成压缩包', error, { 文件夹: folder }); return { why: '没能把这个文件夹打成压缩包：自己先压好，再交那个压缩包。' } }
+  }
+
+  /** 压缩包里有什么（大页面里列出来）：只读结尾的目录，不解开。不是 zip、读不出来的给原因。 */
+  async zipList(sessionId: string, id: string): Promise<{ files?: Array<{ name: string; size: number }>; total?: number; why?: string }> {
+    const found = this.find(sessionId, id), project = found && this.service.projects.get(found.t.projectId)
+    if (!found?.item.path || !project || !/\.zip$/i.test(found.item.path)) return { why: '这一项不是 zip 压缩包' }
+    const real = await this.locate(found.item.path, rootsOf(found.t, project))
+    if (real === 'gone' || real === 'outside') return { why: '文件已经不在了' }
+    const file = await open(real.path, 'r')
+    try {
+      const size = (await file.stat()).size, tail = Math.min(size, 65_557), end = Buffer.alloc(tail)
+      await file.read(end, 0, tail, size - tail)
+      const at = end.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+      if (at < 0) return { why: '读不出里面有什么：可能不是 zip，或者文件坏了' }
+      const total = end.readUInt16LE(at + 10), length = end.readUInt32LE(at + 12), from = end.readUInt32LE(at + 16)
+      if (total === 0xffff || length === 0xffffffff || from === 0xffffffff || from + length > size || length > 32 * 1024 * 1024) return { why: '这个压缩包太大，里面的文件列不出来' }
+      const dir = Buffer.alloc(length), files: Array<{ name: string; size: number }> = []
+      await file.read(dir, 0, length, from)
+      let folders = 0
+      for (let p = 0, n = 0; n < total && p + 46 <= length && dir.readUInt32LE(p) === 0x02014b50; n++) {
+        const utf8 = (dir.readUInt16LE(p + 8) & 0x800) !== 0, long = dir.readUInt16LE(p + 28), raw = dir.subarray(p + 46, p + 46 + long)
+        let name = ''
+        for (const code of utf8 ? ['utf-8'] : ['utf-8', 'gb18030']) try { name = new TextDecoder(code, { fatal: !utf8 }).decode(raw); break } catch { /* 换下一种 */ }
+        if (name.endsWith('/')) folders++; else if (files.length < ZIP_LISTED) files.push({ name: oneLine(name), size: dir.readUInt32LE(p + 24) })
+        p += 46 + long + dir.readUInt16LE(p + 30) + dir.readUInt16LE(p + 32)
+      }
+      return { files, total: total - folders }
+    } catch { return { why: '读不出里面有什么：文件可能坏了' } } finally { await file.close() }
+  }
+
   /**
    * 这个文件能不能给他看，真实位置在哪。先只比路径的写法：不在这几个文件夹里的，连“在不在”都不去问（网络路径一问就会带着登录信息连出去）；
    * 再照真实位置比一遍：副本里的快捷链接指到外面去的，也不算在里面。
@@ -259,6 +373,13 @@ export class Shown {
       try { return (await file.stat()).isFile() ? { path: real } : 'gone' } finally { await file.close() }
     } catch { return 'gone' }
   }
+}
+
+/** 一个项目另存的文件一共多大；还没有那个文件夹就是 0。 */
+async function sizeUnder(root: string): Promise<number> {
+  let sum = 0
+  for (const card of await readdir(root).catch(() => [] as string[])) for (const name of await readdir(join(root, card)).catch(() => [] as string[])) sum += (await stat(join(root, card, name)).catch(() => undefined))?.size ?? 0
+  return sum
 }
 
 /**
@@ -280,7 +401,7 @@ const namesFile = (v: unknown): boolean => typeof v === 'string' ? /^\s*(?:[a-z]
 
 /** 画缩略图用的开头一段。 */
 const headWords = (text: string): string => [...text.slice(0, HEAD_MAX * 2)].slice(0, HEAD_MAX).join('')
-export const rootsOf = (t: ThreadRecord, project: ThreadProject): string[] => [t.worktreePath ?? project.workRepo, project.liveFolder]
+export const rootsOf = (t: ThreadRecord, project: ThreadProject): string[] => [t.worktreePath ?? project.workRepo, project.liveFolder, givenRoot(project.id)]
 
 /** 文件开头的一段字；不是文字的没有。记事本存的几种编码都认。 */
 async function headOf(path: string, bytes: number): Promise<string | undefined> {

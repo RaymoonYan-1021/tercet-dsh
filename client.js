@@ -5290,7 +5290,23 @@ body[data-ds-dark-theme] [data-figure-box]:not([data-waiting]) > img { backgroun
         const { item, sessionId } = props, peek = useAnswer(peeks, item.id, sessionId, ''), can = useDesktop(true), gone = Boolean(item.id && peek && peek.gone)
         return h('div', { 'data-big-other': '', style: { position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 24, textAlign: 'center', color: C.secondary, fontSize: FS.body, lineHeight: '20px' } }, SheetIcon(false, 40),
           h('div', { style: { maxWidth: '100%', marginTop: 8, overflowWrap: 'anywhere', fontSize: FS.title, lineHeight: '22px', color: C.primary } }, fileNameOf(item.path)), peek && peek.size !== undefined && h('div', null, sizeOf(peek.size)),
-          h('div', null, gone ? '这个文件已经不在了。' : '这种文件在这里看不了。'), can && !gone && h('div', { style: { marginTop: 10 } }, h(Pill, { onClick: () => { void onDesktop(item.path, 'reveal') } }, '打开所在文件夹')))
+          gone ? h('div', null, '这个文件已经不在了。') : item.id && /\.zip$/i.test(item.path) ? h(ZipInside, { item, sessionId }) : h('div', null, '这种文件在这里看不了。'),
+          !gone && h('div', { style: { display: 'flex', gap: 8, marginTop: 10 } }, canSave(item) && h(Pill, { onClick: () => { void saveShown(item) } }, '下载'), can && h(Pill, { onClick: () => { void onDesktop(item.path, 'reveal') } }, '打开所在文件夹')))
+      }
+      /** 压缩包里有什么：只列文件名和大小，不解开。读不出来的照实说。 */
+      function ZipInside(props) {
+        const { item, sessionId } = props, [got, setGot] = React.useState(null)
+        React.useEffect(() => {
+          let alive = true
+          setGot(null)
+          getJson('/api/tercet-dsh/shown-zip?session=' + encodeURIComponent(sessionId) + '&id=' + encodeURIComponent(item.id)).then(r => { if (alive) setGot(r || {}) }, () => { if (alive) setGot({ why: '读不出里面有什么' }) })
+          return () => { alive = false }
+        }, [sessionId, item.id])
+        if (!got) return h('div', null, '正在看里面有什么…')
+        if (!got.files) return h('div', null, got.why || '读不出里面有什么')
+        return h('div', { 'data-zip-inside': '', style: { alignSelf: 'center', width: '100%', maxWidth: 520, maxHeight: '48%', marginTop: 6, overflowY: 'auto', textAlign: 'left' } },
+          h('div', { style: { padding: '0 2px 6px' } }, '里面有 ' + got.total + ' 个文件' + (got.total > got.files.length ? '，列出前 ' + got.files.length + ' 个' : '')),
+          ...got.files.map((f, i) => h('div', { key: i, style: { display: 'flex', gap: 12, padding: '4px 2px', borderTop: '1px solid ' + C.border, color: C.primary } }, h('span', { style: { flex: 1, minWidth: 0, overflowWrap: 'anywhere' } }, f.name), h('span', { style: { flex: 'none', color: C.secondary, fontVariantNumeric: 'tabular-nums' } }, sizeOf(f.size)))))
       }
 
       let noSaving = false
@@ -5315,7 +5331,7 @@ body[data-ds-dark-theme] [data-figure-box]:not([data-waiting]) > img { backgroun
             return new Blob([await r.blob()], { type: 'application/x-tercet-dsh-copy' })
           }
           const r = await ctx.get('fileActions').save({ url, name, read }, 'download')
-          if (r && r.status === 'saved') sayBriefly('存好了：' + r.path, true)
+          if (r && r.status === 'saved') { let desk; try { desk = desktopFiles() } catch { desk = null } sayBriefly('已保存：' + r.path, true, desk ? { label: '打开所在文件夹', run: () => onDesktop(r.path, 'reveal') } : undefined) }
         } catch (e) { sayBriefly('没存成：' + errorText(e), false) }
       }
 
@@ -6060,7 +6076,7 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       // ---------- 分支交给用户看的东西（文件是 thread_show，文档是 thread_doc_new）：对话里的卡片，点开是大页面 ----------
       /**
        * 分支写的文档是一行一张：宽 317、高 59，左边图标 30 × 30，标题 14、小字 12；窄了跟着窄。小字写到哪了、停在哪、什么时候更新的。
-       * 别的：文件里的文档卡片 120 × 120、里面的缩略图 112 × 70、离边 4；图片 16:9、两张并排正好占满、隔 12（窄到 292 还是两张，宽过 594 才三张）；视频标签 172 × 35。
+       * 别的：文件里的文档卡片 120 × 120、里面的缩略图 112 × 70、离边 4；图片 16:9、两张并排正好占满、隔 12（窄到 292 还是两张，宽过 594 才三张）；别的文件（压缩包、代码、声音、Office、看不了的）也是 120 × 120 的一张：左上角格式，下面文件名（最多两行）和大小、时长。文件卡片鼠标移上去、键盘走到时右上角出下载按钮（22 × 22），不在卡片那个按钮里面，是并排的另一个。
        * 高矮从一开始就定死，缩略图出来前后对话不跳。颜色用插件自己的：淡细线外框、悬停浅灰；选中用这个项目你说的话那块底色（BUBBLES），描边是项目图标的颜色。和“统一排版”开没开无关。
        */
       const SHOWN_CSS = `
@@ -6113,7 +6129,15 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
 [data-shown-kind="clip"]:hover [data-shown-play] { background: rgba(0, 0, 0, 0.72); }
 [data-shown-caption] { position: absolute; left: -1px; right: -1px; bottom: -1px; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; box-sizing: border-box; height: 48px; padding: 0 9px 7px; background: linear-gradient(to top, rgba(0, 0, 0, 0.66), rgba(0, 0, 0, 0)); color: #fff; font-size: 12px; line-height: 16px; }
 [data-shown-caption] > :last-child:not([data-shown-name]) { flex: none; font-variant-numeric: tabular-nums; }
-[data-shown-kind="file"] { align-items: center; gap: 8px; min-width: 172px; max-width: 100%; height: 35px; padding: 0 13px 0 7px; font-size: 14px; line-height: 20px; }
+[data-shown-kind="file"] { flex-direction: column; align-items: flex-start; justify-content: space-between; width: 120px; height: 120px; padding: 9px 9px 8px; }
+[data-shown-kind="file"] > [data-shown-foot] { align-self: stretch; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+[data-shown-kind="file"] [data-shown-name] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+[data-shown-kind="file"] [data-shown-note] { margin-left: 0; text-align: left; }
+[data-shown-seat] { position: relative; flex: none; display: flex; min-width: 0; max-width: 100%; }
+[data-shown-save] { position: absolute; top: 7px; right: 7px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 22px; height: 22px; margin: 0; padding: 0; border: 1px solid ${C.border}; border-radius: 7px; corner-shape: round; background: ${C.base}; color: ${C.secondary}; cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+[data-shown-seat]:is(:hover, :focus-within) > [data-shown-save] { opacity: 1; }
+[data-shown-save]:is(:hover, :focus-visible) { outline: none; color: ${C.primary}; background: linear-gradient(rgba(127, 127, 127, 0.1), rgba(127, 127, 127, 0.1)), ${C.base}; }
+@media (prefers-reduced-motion: reduce) { [data-shown-save] { transition: none; } }
 [data-shown-badge] { flex: none; padding: 0 7px; border-radius: 9px; corner-shape: round; background: rgba(127, 127, 127, 0.14); color: ${C.secondary}; font-size: 12px; line-height: 19px; }
 [data-shown-name] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-shown-web] { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; max-width: 454px; height: 44px; padding: 0 8px 0 15px; border: 1px solid ${C.border}; border-radius: 12px; corner-shape: round; color: ${C.primary}; font-size: 14px; line-height: 20px; }
@@ -6341,8 +6365,8 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const { item, peek, gone } = props, box = React.useRef(null), test = typeof window !== 'undefined' && window.__TERCET_DSH_TEST_STATE__, sound = SHOWN_SOUND.test(item.path), code = codeName(item)
         const length = useClipCover(box, item, sound ? peek : undefined, takeLength) || (test && test.covers && test.covers[item.id])
         const note = gone ? '不在了' : sound ? (length && length.time) || '' : noViewer(item) && peek && peek.size !== undefined ? sizeOf(peek.size) : ''
-        return h(React.Fragment, null, h('span', { 'data-shown-badge': '' }, code || suffixOf(item.path) || '文本'), h('span', { 'data-shown-name': '' }, fileNameOf(item.path)),
-          (gone || sound || noViewer(item)) && h('span', { ref: box, 'data-shown-note': '', style: gone ? undefined : { minWidth: sound ? '4ch' : '6ch' } }, note))
+        return h(React.Fragment, null, h('span', { 'data-shown-badge': '' }, code || suffixOf(item.path) || '文本'),
+          h('span', { 'data-shown-foot': '' }, h('span', { 'data-shown-name': '' }, fileNameOf(item.path)), (gone || sound || noViewer(item)) && h('span', { ref: box, 'data-shown-note': '', style: gone ? undefined : { minHeight: 16 } }, note)))
       }
       /** 大页面正开着的是不是这一项。 */
       function useShownOpen(sessionId, item) {
@@ -6376,16 +6400,20 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       function ShownCard(props) {
         const { item, sessionId, mark } = props, kind = shownKind(item), drawn = kind === 'image', peek = useAnswer(drawn ? pictures : peeks, kind === 'text' ? '' : drawn ? item.path : item.id, sessionId, askWhen(item, mark)), gone = isGone(peek), on = useShownOpen(sessionId, item)
         const open = () => { if (!gone) openShown(sessionId, item) }
-        return h('button', { type: 'button', 'data-shown-card': '', 'data-shown-kind': kind, title: gone ? item.title + '：文件已经不在了' : shownTitle(item), 'aria-label': gone ? item.title + '，文件已经不在了' : '打开' + shownTitle(item) + (kind === 'text' ? '，' + docWords(item) : ''), 'aria-pressed': on, ...gone ? { 'aria-disabled': true } : {}, onClick: open },
+        const card = h('button', { type: 'button', 'data-shown-card': '', 'data-shown-kind': kind, title: gone ? item.title + '：文件已经不在了' : shownTitle(item), 'aria-label': gone ? item.title + '，文件已经不在了' : '打开' + shownTitle(item) + (kind === 'text' ? '，' + docWords(item) : ''), 'aria-pressed': on, ...gone ? { 'aria-disabled': true } : {}, onClick: open },
           drawn ? h(ShownImage, { item, pic: peek })
           : kind === 'clip' ? h(ShownClip, { item, peek, gone })
           : kind === 'file' ? h(ShownFile, { item, peek, gone })
           : kind === 'text' ? h(React.Fragment, null, h('span', { 'data-shown-tile': '' }, SheetIcon(false, 17)), h('span', { 'data-shown-lines': '' }, h('span', { 'data-shown-name': '' }, shownTitle(item)), h('span', { role: item.going || item.writing ? 'status' : undefined }, docWords(item))))
           : h(React.Fragment, null, h(ShownPaper, { item, peek }), h('span', { 'data-shown-title': '' }, shownTitle(item))))
+        // 文件卡片：右上角一个下载按钮，平时看不见。按钮里不能再套按钮，所以是并排的
+        return (kind === 'file' || kind === 'doc') && !gone && canSave(item)
+          ? h('span', { 'data-shown-seat': '' }, card, h('button', { type: 'button', 'data-shown-save': '', title: '下载', 'aria-label': '下载 ' + fileNameOf(item.path), onClick: (e) => { e.stopPropagation(); void saveShown(item) } }, Svg({ size: 14, stroke: 1.9 }, h('path', { d: 'M12 4v10.5M7.5 10.5l4.5 4.5 4.5-4.5' }), h('path', { d: 'M5 19.2h14' }))))
+          : card
       }
       const shownColor = (color) => ({ '--shown-mark': color || 'light-dark(#5a8fd0, #7fa8dd)' })
-      /** 带封面的视频和图片排在同一排 */
-      const shownRow = (item) => { const kind = shownKind(item); return kind === 'clip' ? 'image' : kind }
+      /** 带封面的视频和图片排在同一排；带缩略图的一页和别的文件（压缩包、代码……）一样大，也排在同一排 */
+      const shownRow = (item) => { const kind = shownKind(item); return kind === 'clip' ? 'image' : kind === 'file' ? 'doc' : kind }
       /** 一轮里交的几样：图片和视频一起、文档一起，哪种先交的哪种在上面；看网页的那一行总在最下面。mark：分支有了新动静（做完一轮、又交了东西、完成了、副本收走了），文件变没变、还在不在要再看一次。 */
       function ShownCards(props) {
         const { items, sessionId, mark, projectId } = props, color = iconColorOf(useProjectColor(projectId)), kinds = [...new Set(items.map(shownRow))].sort((a, b) => (a === 'web') - (b === 'web'))

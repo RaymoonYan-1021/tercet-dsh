@@ -134,4 +134,6 @@ it('交付之前：全是新文件、里面有卡片的，要带着他要放进�
   await x.h.threads.put('t', { ...x.t(), package: { name: 'x', paths: [] } as never }); expect(await ask()).toBe('')
   await x.h.threads.put('t', { ...x.t(), package: undefined }); put(x.wt, 'old.txt', '改了'); expect(await ask()).toBe('')
   const y = await rig([]); put(y.wt, 'b.js', 'x'); expect(await y.s.cardsOnly.beforeDelivery(y.sb, y.t(), '')).toBe('')
+  // 一张卡片都没交、做出来的全是新文件、里面有压缩包：问一次，再交就放行
+  const z = await rig([]); put(z.wt, 'out.zip', 'x'); put(z.wt, 'note.txt', 'y'); expect(await z.s.cardsOnly.beforeDelivery(z.sb, z.t(), '')).toMatch(/^没交付，先看一眼[\s\S]*out\.zip[\s\S]*只问这一次/); expect(await z.s.cardsOnly.beforeDelivery(z.sb, z.t(), '')).toBe('')
 })

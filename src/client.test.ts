@@ -1793,7 +1793,7 @@ describe('草稿卡片', () => {
     const shown = [file('p', '图.png', 4), file('a', '地牢探险.mp4', 5), file('b', '解不了.mov', 6), file('c', '老片.mkv', 7)]
     ;(globalThis as any).__TERCET_DSH_TEST_STATE__ = { role: 'thread', project: { id: 'p', name: '演示', maxRunning: 3, coordinatorSessionId: 'c' }, threads: [thread('b', 'working', { sessionId: 'c', shown })], self: 'b', drafts: [], covers: { a: { src: 'data:image/jpeg;base64,xx', time: '0:06' }, b: {} } }
     let html = ''; try { html = renderToStaticMarkup(React.createElement(Tail, { tercetDshSessionId: 'c', turn: { turn: 1, start: { time: at + 3000 }, end: { time: at + 10_000 } } })) } finally { delete (globalThis as any).__TERCET_DSH_TEST_STATE__ }
-    expect([...html.matchAll(/data-shown-row="(\w+)"/g)].map(m => m[1])).toEqual(['image', 'file']); expect([...html.matchAll(/data-shown-kind="(\w+)"/g)].map(m => m[1])).toEqual(['image', 'clip', 'clip', 'file'])
+    expect([...html.matchAll(/data-shown-row="(\w+)"/g)].map(m => m[1])).toEqual(['image', 'doc']); expect([...html.matchAll(/data-shown-kind="(\w+)"/g)].map(m => m[1])).toEqual(['image', 'clip', 'clip', 'file']) // 别的文件和带缩略图的一页一样大，排在同一排（0.3.18）
     const cards = html.split('data-shown-card').slice(1); expect(cards[1]).toMatch(/src="data:image\/jpeg.*data-shown-play.*>地牢探险\.mp4<.*>0:06</); expect(cards[1]).not.toContain('>MP4<')
     expect(cards[2]).toContain('>MOV<'); expect(cards[2]).toContain('>解不了.mov<'); expect(cards[2]).not.toMatch(/<img|data-shown-play/); expect(cards[3]).toContain('>MKV<')
   })

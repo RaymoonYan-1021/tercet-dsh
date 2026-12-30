@@ -1980,6 +1980,7 @@ export class ThreadsService {
     for (const t of threads) { await this.threads.delete(t.id); this.rewind.forget(t.id) }
     await this.drafts.gone([project.coordinatorSessionId, ...threads.flatMap(t => t.sessionId ?? [])])
     await this.outputs.projectGone(projectId)
+    await this.shown.projectGone(projectId)
     for (const t of threads) await this.papers.gone(t)
     await this.bin.drop(projectId).catch(error => log.warn('最近删掉的', '项目移除了，它留的旧内容没删成，留在存储里（不影响使用）', error))
     void this.hostLimit.follow()

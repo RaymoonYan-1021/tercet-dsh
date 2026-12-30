@@ -1,5 +1,5 @@
 /** 分支交给用户看的东西（thread_show）：登记、上限、只收自己地盘里的文件、从对话记录里读全文、文件不在了、提示词。 */
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -62,8 +62,8 @@ describe('交一张', () => {
     expect([...x.tools.coord.keys(), ...x.tools.kid.keys()]).not.toContain('thread_show'); expect(x.tools.sb.has('thread_show')).toBe(true)
     writeFileSync(join(x.copy, 'docs', '报告.md'), '# 大标题'); writeFileSync(join(x.live, '图.png'), 'x')
     const said = await x.step(1, 1, { title: ' 竞品\n报告 ', path: 'docs/报告.md' }, { title: '首页', path: join(x.live, '图.png') }, { title: '方案', markdown: '# 方案\n\n第一条' })
-    for (const w of said.slice(0, 2)) expect(w).toMatch(/^已放成卡片.*说一两句就好（不能什么都不说），不要把内容再写一遍/)
-    expect(x.shown()).toMatchObject([{ kind: 'file', title: '竞品 报告', path: join(x.copy, 'docs', '报告.md'), messageId: 'msg-1-1' }, { kind: 'file', title: '首页', path: join(x.live, '图.png') }, { kind: 'text', title: '方案' }])
+    for (const w of said.slice(0, 2)) expect(w).toMatch(/^已放成卡片.*（不能什么都不说），不要把内容再写一遍/)
+    expect(x.shown()).toMatchObject([{ kind: 'file', title: '竞品 报告', path: join(x.copy, 'docs', '报告.md'), messageId: 'msg-1-1' }, { kind: 'file', title: '首页', path: expect.stringMatching(/tercet-dsh-given.*图\.png$/) }, { kind: 'text', title: '方案' }])
     expect([...x.shown()].map(i => i.at)).toEqual([...x.shown()].map(i => i.at).sort())
     expect(new Set(x.shown().map(i => i.id)).size).toBe(3)
     // 只给这个分支自己的对话：中控那一份每两秒问一次，不带
@@ -86,7 +86,7 @@ describe('交一张', () => {
     const x = await setup(); writeFileSync(join(root, 'outside', '密.txt'), '秘密'); symlinkSync(join(root, 'outside'), join(x.copy, 'link'), 'junction'); writeFileSync(join(x.copy, 'a.md'), 'x')
     const no = async (args: Record<string, unknown>) => (await x.step(1, 1, { title: '标题', ...args }))[0]
     for (const path of [join(root, 'outside', '密.txt'), '../outside/密.txt', 'link/密.txt', '\\\\evil.example\\share\\a.png', 'a.md:x', 'C:\\Windows\\win.ini']) expect([path, await no({ path })]).toEqual([path, expect.stringMatching(/^没放：这个文件不在你的副本里/)])
-    for (const path of ['没有.md', 'docs']) expect([path, await no({ path })]).toEqual([path, expect.stringMatching(/^没放：没有这个文件/)])
+    expect(await no({ path: '没有.md' })).toMatch(/^没放：没有这个文件/); expect(await no({ path: 'docs' })).toMatch(/^没放：这个文件夹是空的/)
     await expect(no({})).rejects.toThrow('path')
     expect(x.shown()).toEqual([])
   })
@@ -205,7 +205,7 @@ describe('给界面看', () => {
     expect((await peek(0)).text).toMatch(/^# 标题\n字+$/); expect((await peek(1)).html).toContain('<h1>你好</h1>'); expect(await peek(2)).toEqual({}); expect(await peek(3)).toEqual({ size: 1 }); expect(await peek(4)).toEqual({ text: '你好' }); expect(await peek(5)).toEqual({ size: 3 })
     // 谁都看不了的，放的时候就认好；有地方看的（图片）、是文字的不算
     expect(x.shown().map(i => Boolean(i.raw))).toEqual([false, false, false, false, false, true])
-    put('v.mp4', '12345'); await x.step(1, 8, { title: 'v', path: 'v.mp4' }); const v = (await peek(6)).v; expect(v).toMatch(/^5-\d+$/); put('v.mp4', '123456'); expect((await peek(6)).v).not.toBe(v); put('s.mp3', Buffer.from([0, 1])); await x.step(1, 10, { title: 's', path: 's.mp3' }); expect((await peek(7)).v).toMatch(/^2-/); expect(x.shown()[7].raw).toBeUndefined()
+    put('v.mp4', '12345'); await x.step(1, 8, { title: 'v', path: 'v.mp4' }); const v = (await peek(6)).v; expect(v).toMatch(/^5-\d+$/); put('v.mp4', '123456'); expect((await peek(6)).v).toBe(v); /* 卡片是交的时候那一份：原来的后来改了，它不变 */ put('s.mp3', Buffer.from([0, 1])); await x.step(1, 10, { title: 's', path: 's.mp3' }); expect((await peek(7)).v).toMatch(/^2-/); expect(x.shown()[7].raw).toBeUndefined()
     expect(await x.api(`shown?session=sb&id=${x.shown()[0].id}`)).toMatchObject({ ok: false, error: expect.stringContaining('不是一份文字') })
     rmSync(join(x.copy, 'a.md')); expect(await peek(0)).toEqual({ gone: true })
     expect(await x.api('shown-peek?session=sb&id=nope')).toEqual({ ok: true, gone: true })
@@ -213,13 +213,30 @@ describe('给界面看', () => {
     mkdirSync(join(x.copy, 'sub')); put('sub/z.txt', '好的'); await x.step(1, 9, { title: 'z', path: 'sub/z.txt' }); expect(await peek(8)).toEqual({ text: '好的' })
     writeFileSync(join(root, 'outside', 'z.txt'), '秘密'); rmSync(join(x.copy, 'sub'), { recursive: true }); symlinkSync(join(root, 'outside'), join(x.copy, 'sub'), 'junction'); expect(await peek(8)).toEqual({ gone: true })
   })
-  it('副本收走以后：写回过的文件去项目文件夹的同一个位置看，没写回的说不在了', async () => {
+  it('副本收走以后：写回过的文件去项目文件夹的同一个位置看，没写回的看交的时候另存的那一份', async () => {
     const x = await setup()
     for (const name of ['写回过.md', '没写回.md']) writeFileSync(join(x.copy, 'docs', name), '内容')
     await x.step(1, 1, { title: '甲', path: 'docs/写回过.md' }, { title: '乙', path: 'docs/没写回.md' })
-    mkdirSync(join(x.live, 'docs')); writeFileSync(join(x.live, 'docs', '写回过.md'), '内容'); rmSync(join(x.copy, 'docs'), { recursive: true }); await x.h.threads.update('t', (t: any) => ({ ...t, status: 'resolved', copyAway: { head: 'abc' } }))
-    expect(x.shown()[0].path).toBe(join(x.live, 'docs', '写回过.md'))
-    expect(await Promise.all(x.shown().map(i => x.s.shown.peek('sb', i.id)))).toEqual([{ text: '内容' }, { gone: true }])
+    mkdirSync(join(x.live, 'docs')); writeFileSync(join(x.live, 'docs', '写回过.md'), '内容'); rmSync(join(x.copy, 'docs'), { recursive: true }); await x.h.threads.update('t', (t: any) => ({ ...t, status: 'resolved', copyAway: { head: 'abc' }, package: { ...t.package, landed: 'l', paths: ['docs/写回过.md'] } }))
+    expect(x.shown()[0].path).toBe(join(x.live, 'docs', '写回过.md')); expect(x.shown()[1].path).toMatch(/tercet-dsh-given.*没写回\.md$/)
+    expect(await Promise.all(x.shown().map(i => x.s.shown.peek('sb', i.id)))).toEqual([{ text: '内容' }, { text: '内容' }])
+  })
+  it('交的文件另存一份：原来的后来改了、删了，卡片还是交的时候那一份；下一轮再交是新的一张；空文件不放；交文件夹打成压缩包、列得出里面有什么；拿掉卡片另存的跟着删', async () => {
+    const x = await setup(), at = (name: string) => join(x.copy, name)
+    writeFileSync(at('包.zip'), 'v1'); writeFileSync(at('空.txt'), '')
+    expect((await x.step(1, 1, { title: '包', path: '包.zip' }))[0]).toMatch(/^已放成卡片/)
+    const kept = x.shown()[0].path!
+    expect(kept).toMatch(/tercet-dsh-given/); expect(readFileSync(kept, 'utf8')).toBe('v1')
+    writeFileSync(at('包.zip'), 'v2-改了'); expect(readFileSync(x.shown()[0].path!, 'utf8')).toBe('v1')
+    rmSync(at('包.zip')); expect(await x.s.shown.peek('sb', x.shown()[0].id)).toEqual({ text: 'v1' })
+    x.turn(2); writeFileSync(at('包.zip'), 'v2-改了'); await x.step(2, 1, { title: '包', path: '包.zip' })
+    expect(x.shown().map(i => readFileSync(i.path!, 'utf8'))).toEqual(['v1', 'v2-改了'])
+    expect((await x.step(2, 2, { title: '空', path: '空.txt' }))[0]).toMatch(/^没放：.*是空的/)
+    mkdirSync(at('图/小'), { recursive: true }); writeFileSync(at('图/一.txt'), '一'); writeFileSync(at('图/小/二.txt'), '二二')
+    expect((await x.step(2, 3, { title: '图', path: '图' }))[0]).toMatch(/^已放成卡片/)
+    const zipped = x.shown().at(-1)!
+    expect(zipped.path).toMatch(/图\.zip$/); expect(await x.api(`shown-zip?session=sb&id=${zipped.id}`)).toMatchObject({ ok: true, total: 2, files: [{ name: '一.txt', size: 3 }, { name: '小/二.txt', size: 6 }] })
+    await x.s.shown.remove('sb', x.shown()[0].id); expect(existsSync(kept)).toBe(false)
   })
 })
 

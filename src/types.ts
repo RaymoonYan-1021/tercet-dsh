@@ -353,7 +353,7 @@ export interface KidWord { call: string; kid: string; name: string; at: number; 
  * url 只给界面：不进给模型看的东西，不进日志。shot 是它看网页时工具交回的最后一张截图（DSH 存的附件的引用，图不另存），卡片上的小画面用；换到别的网站、还没有新截图时是 null：位置留着，不放上一个网站的画面。
  * messageId 是交出它的那条消息。text 的正文不在这里，在它自己的文件夹里（papers.ts）：call 是写它的那一次工具调用的编号，文件夹还没有、或者没了，去对话记录里它的参数里找；head 只有以前的文字卡片才有：开头一小段，画缩略图用。
  */
-export interface ShownRecord { id: string; kind: 'file' | 'text' | 'url'; title: string; at: string; path?: string; url?: string; shot?: ImageBlock['attachment'] | null; messageId?: string; call?: string; head?: string; raw?: true; filed?: true }
+export interface ShownRecord { id: string; kind: 'file' | 'text' | 'url'; title: string; at: string; path?: string; url?: string; shot?: ImageBlock['attachment'] | null; messageId?: string; call?: string; head?: string; raw?: true; filed?: true; /** 交的文件另存的那一份在哪（shown.ts 的 givenRoot 里）；太大、放满了的没有 */ kept?: string }
 
 export interface ThreadRecord {
   id: string
