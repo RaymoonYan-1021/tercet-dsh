@@ -3356,7 +3356,7 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
       const dialogs = []
       /**
        * 弹窗的外壳，所有弹窗都用它：遮罩、点外面或按 Esc 关闭、光标进到弹窗里、关掉后回到原处。onClose 不给就关不掉。
-       * 暗底从窗口标题栏下面开始（titleBar）。fade：暗底用多少毫秒淡入淡出，leaving 变真就开始淡出。
+       * 暗底铺满整个窗口（右上角那三个按钮见 CLEAR_CAPTION）。fade：暗底用多少毫秒淡入淡出，leaving 变真就开始淡出。
        */
       function Dialog(props) {
         const { label, onClose, style, children } = props
@@ -3381,11 +3381,11 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
         React.useEffect(() => { if (props.leaving) veil([{}, { backgroundColor: 'transparent' }], 'forwards') }, [props.leaving])
         const dialog = h('div', {
           onMouseDown: (e) => { if (e.target === e.currentTarget && onClose) onClose() },
-          style: { position: 'fixed', inset: titleBar() + 'px 0 0', zIndex: 1000, background: C.mask, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
+          style: { position: 'fixed', inset: 0, zIndex: 1000, background: C.mask, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
         }, h('div', {
           ref: box, role: 'dialog', 'aria-modal': true, 'aria-label': label, tabIndex: -1,
-          style: { maxWidth: '94vw', maxHeight: 'min(88vh, 100%)', overflowY: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', outline: 'none', color: C.primary, overflowWrap: 'anywhere', boxShadow: '0 20px 60px rgba(0,0,0,0.25)', ...style },
-        }, ...[].concat(children)))
+          style: { maxWidth: '94vw', maxHeight: '88vh', overflowY: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', outline: 'none', color: C.primary, overflowWrap: 'anywhere', boxShadow: '0 20px 60px rgba(0,0,0,0.25)', ...style },
+        }, ...[].concat(children)), h('style', null, UNDER_VEIL))
         return reactDom && reactDom.createPortal ? reactDom.createPortal(dialog, document.body) : dialog
       }
 
@@ -5646,10 +5646,10 @@ body[data-ds-dark-theme] [data-figure-box]:not([data-waiting]) > img { backgroun
         const onUp = () => { if (at.dragging) bigPage.update({ dragging: false }) }
         const layer = (z) => ({ position: 'fixed', inset: 0, zIndex: z, pointerEvents: 'none', visibility: at.waiting ? 'hidden' : undefined }), spot = { position: 'absolute', left: m.x, top: m.y, width: m.width, height: m.height, borderRadius: 13, cornerShape: 'round' }
         return h(React.Fragment, null,
-          h('style', null, '@keyframes tercet-dsh-spin { to { transform: rotate(360deg) } }@keyframes tercet-dsh-dim-in{from{opacity:0}}@keyframes tercet-dsh-dim-out{to{opacity:0}}[data-big-button],[data-big-side]{background:transparent}[data-big-side][aria-pressed="false"]:is(:hover,:focus-visible),[data-big-button]:is(:hover,:focus-visible):not(:disabled),[data-tercet-dsh-big] button[data-tercet-dsh-menu]:hover{background:' + C.hover + '!important}'),
+          h('style', null, UNDER_VEIL + '@keyframes tercet-dsh-spin { to { transform: rotate(360deg) } }@keyframes tercet-dsh-dim-in{from{opacity:0}}@keyframes tercet-dsh-dim-out{to{opacity:0}}[data-big-button],[data-big-side]{background:transparent}[data-big-side][aria-pressed="false"]:is(:hover,:focus-visible),[data-big-button]:is(:hover,:focus-visible):not(:disabled),[data-tercet-dsh-big] button[data-tercet-dsh-menu]:hover{background:' + C.hover + '!important}'),
           // 右栏那一格、浮动面板在 60、61 层：暗底和外框垫在它们下面，标题栏和分隔线盖在上面
           h('div', { 'data-tercet-dsh-big': 'back', style: layer(59) },
-            h('div', { onMouseDown: bigPage.close, style: { position: 'absolute', inset: m.top + 'px 0 0', background: 'rgba(0,0,0,' + BIG.dim + ')', pointerEvents: leaving ? 'none' : 'auto', animation: at.shaded && !leaving ? undefined : move('tercet-dsh-dim') } }),
+            h('div', { onMouseDown: bigPage.close, style: { position: 'absolute', inset: 0, background: 'rgba(0,0,0,' + BIG.dim + ')', pointerEvents: leaving ? 'none' : 'auto', animation: at.shaded && !leaving ? undefined : move('tercet-dsh-dim') } }),
             h('div', { style: { ...spot, background: C.base, boxShadow: '0 0 0 0.5px ' + C.border, pointerEvents: leaving ? 'none' : 'auto', animation: move('tercet-dsh-big') } })),
           h('div', { 'data-tercet-dsh-big': 'front', style: layer(62) },
             h('div', { ref: box, tabIndex: -1, role: 'region', 'aria-label': item.title, 'data-tercet-dsh-pane': '', inert: leaving || undefined, style: { ...spot, outline: 'none', animation: move('tercet-dsh-big') } },
@@ -10205,15 +10205,19 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
     const BIG_KIND = 'tercet-dsh-big' // 浮动面板里先占位的一页：文件从它“就地换”出来，不会把用户自己开着的那一份挪走
     const BIG = { head: 45, bar: 40, chatMin: 320, leftMin: 380, both: 720, open: 180, close: 200, wait: 500, dim: 0.4 }
     const BIG_VIDEO = /^(?:[a-z]:[\\/]|\/(?!\/)).*\.(?:mp4|m4v|webm|mov)$/i // 要有完整路径，后台才取得到
-    /**
-     * 桌面版窗口标题栏多高（全屏、网页版是 0）。铺满窗口的暗底一律从它下面开始，整条标题栏不碰。
-     * 右上角那三个按钮是系统画的，网页的暗底盖不到。不要再去让它们跟着变暗：变色归系统、暗底归网页，两边各画各的，机器一忙就错开，看着就是闪；试过分步变、一下变、等一帧再变，在真的桌面窗口里逐帧录下来都有错开的时候。
-     */
+    /** 桌面版窗口标题栏多高（全屏、网页版是 0）：大页面自己的按钮要在它下面，不能钻到系统那三个按钮底下。 */
     const titleBar = () => {
-      const root = typeof document === 'undefined' ? null : document.documentElement
-      const high = root && root.hasAttribute && root.hasAttribute('data-windows-titlebar') && !root.hasAttribute('data-fullscreen') ? parseFloat(root.style.getPropertyValue('--dsh-windows-titlebar-height')) || 0 : 0
-      return high && high + 1 / (window.devicePixelRatio || 1) // 窗口没最大化时，系统那三个按钮比网页的标题栏低 1 个屏幕像素：让开这一条，暗底的上沿才是平的
+      const root = document.documentElement
+      return root.hasAttribute('data-windows-titlebar') && !root.hasAttribute('data-fullscreen') ? parseFloat(root.style.getPropertyValue('--dsh-windows-titlebar-height')) || 0 : 0
     }
+    /**
+     * 桌面版右上角那三个按钮是系统画的，底下垫着一块颜色，网页的暗底盖不住它。把那块颜色变成透明的，露出来的就是网页自己：暗底铺满整个窗口时跟着一起暗、一起亮，永远是同一帧。
+     * DSH 照页面里的一块样本给它上色（桌面版的 preload：syncWindowsAppearance），这里把样本改成透明，从启动到退出只改这一次；样式一撤，DSH 自己涂回去。
+     * 不要改成“暗下来的时候给它换个深颜色”：换色归系统、暗底归网页，怎么掐时间都有错开的时候，看着就是闪；也不要让暗底绕开标题栏，顶上会留一条白的。两样都试过。
+     */
+    const CLEAR_CAPTION = 'body>span[style*="--dsw-specific-sidebar-fill"]{background-color:transparent!important}'
+    /** 「应用、编辑」那两个字 DSH 放在最上层：暗底在的时候压到它下面去，和整个窗口一起暗。 */
+    const UNDER_VEIL = '[data-windows-menu]{z-index:58!important}'
     const SHOWN_IMAGE = /\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif)$/i, BIG_IMAGE = new RegExp(/^(?:[a-z]:[\\/]|\/(?!\/)).*/.source + SHOWN_IMAGE.source, 'i') // 网络路径不去碰，照旧交给 DSH 的查看器
     const SHOWN_SOUND = /\.(?:mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)$/i, BIG_SOUND = new RegExp(/^(?:[a-z]:[\\/]|\/(?!\/)).*/.source + SHOWN_SOUND.source, 'i')
     /** 谁都看不了的。后台认过内容的有 raw；从链接点开的、以前放的没有，照后缀认几样常见的。 */
@@ -10318,7 +10322,7 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         const x = snap(Math.max(12, Math.round(w * 0.0235))), edge = Math.max(12, Math.round(hgt * 0.0428)), y = snap(Math.max(edge, bar + 6)), width = snap(w - x) - x, height = snap(hgt - edge) - y
         const narrow = width < BIG.both, show = !at.seat && !at.coming ? 'left' : narrow ? at.side : at.folded ? 'left' : 'both'
         const left = show === 'left' ? width : show === 'chat' ? 0 : snap(Math.min(width - rule - BIG.chatMin, Math.max(BIG.leftMin, (width - rule) * at.split)))
-        return { x, y, top: bar, width, height, head, rule, narrow, show, left, chat: show === 'both' ? width - rule - left : show === 'chat' ? width : 0 }
+        return { x, y, width, height, head, rule, narrow, show, left, chat: show === 'both' ? width - rule - left : show === 'chat' ? width : 0 }
       }
 
       // ---- 样式：把右栏那一格、浮动面板摆到大页面里 ----
@@ -11127,6 +11131,11 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       apply(ctx) {
         // 网页冒充不了他：最先装，越早越少漏（见 frameGuard）
         part('网页小窗', () => ctx.effect(() => frameGuard.start()))
+        part('窗口右上角的底色', () => ctx.effect(() => {
+          if (typeof document === 'undefined' || !document.head || !document.createElement) return undefined
+          const style = document.createElement('style'); style.id = 'tercet-dsh-caption'; style.textContent = CLEAR_CAPTION; document.head.appendChild(style)
+          return () => style.remove()
+        }))
         ctx.effect(() => watchErrors())
         // 刷新页面之前坏过的：这次好了就撤掉提示
         void Promise.resolve().then(() => getJson('/api/tercet-dsh/logs')).then((d) => { for (const m of d.modules || []) if (!m.ok && m.name.startsWith('界面·')) { const name = m.name.slice(3); if (!brokenNow.get(name)) { brokenBefore.add(name); healthy(name) } } }).catch(() => undefined)

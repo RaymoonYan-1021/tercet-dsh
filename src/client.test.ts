@@ -182,8 +182,8 @@ describe('大页面', () => {
     expect(size(700, 800)).toMatchObject({ narrow: true, show: 'left', left: 668, chat: 0 })
     expect(size(700, 800, { side: 'chat' })).toMatchObject({ show: 'chat', left: 0, chat: 668 })
     for (const more of [{ folded: true }, { seat: null }]) expect(size(1707, 1019, more)).toMatchObject({ show: 'left', left: 1627, chat: 0 })
-    // 暗底从窗口标题栏下面开始：右上角那三个按钮是系统画的，盖不到，跟着变色会闪
-    expect(size(1280, 600, {}, { titlebar: 40 })).toMatchObject({ y: 47, top: 41 }); expect(size(1280, 600)).toMatchObject({ top: 0 })
+    // 大页面自己的按钮在窗口标题栏下面，不钻到系统那三个按钮底下
+    expect(size(1280, 600, {}, { titlebar: 40 })).toMatchObject({ y: 46 })
   })
   it('能跑脚本的网页小窗连不到 dsh-app:：写上 sandbox 的那一刻就加上限制；只在桌面版装、最先装；拆得干净', () => {
     const source = readFileSync(join(here, '..', 'client.js'), 'utf8'), a = source.indexOf('    // ---- 小窗的限制：开头 ----'), b = source.indexOf('    // ---- 小窗的限制：结尾 ----')
