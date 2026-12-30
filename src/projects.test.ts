@@ -269,6 +269,8 @@ describe('新建项目', () => {
     expect(whyNotReady(named('SubprocessExecutableNotFoundError', 'subprocess-local: command "git" was not found on PATH'))).toBe('没找到 git：先装 git，再重开 DeepSeek Harness')
     expect(whyNotReady(named('Error', 'EBUSY: resource busy or locked, unlink \'C:\\\\x\'', 'EBUSY'))).toContain('正被别的程序占着')
     expect(whyNotReady(new GitCommandError('命令失败（128）：git add …\nerror: open("a b.txt"): Permission denied\nerror: unable to index file \'a b.txt\'', 128, ''))).toContain('“a b.txt”读不了')
+    const shut = whyNotReady(new GitCommandError('命令失败（1）：git … init …\nC:/work/演示-0a1b2c3d/.git: Permission denied', 1, '')); expect(shut).toContain('完全退出'); expect(shut).not.toContain('读不了')
+    expect(whyNotReady(new GitCommandError('命令失败（128）：git … add …\nwarning: could not open directory \'秘密/\': Permission denied', 128, ''))).toContain('项目文件夹里有文件读不了')
     expect(whyNotReady(new GitCommandError('命令失败（128）：git …\nfatal: unable to write: No space left on device', 128, ''))).toContain('磁盘满了')
     expect(whyNotReady(new Unclear('主线那一笔读不懂'))).toBe(UNCLEAR); expect(UNCLEAR).not.toContain('分支做的东西'); for (const words of [IN_USE, UNCLEAR]) expect(words).toContain('不要勾')
     for (const odd of [new GitCommandError('命令失败（1）：git …\nfatal: weird', 1, ''), new Error('what'), 'x', undefined]) expect(whyNotReady(odd)).toMatch(/详细原因在日志里$/)

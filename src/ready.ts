@@ -49,6 +49,8 @@ export function whyNotReady(error: unknown): string {
   if (/ENOSPC|no space left|not enough space/i.test(text)) return '磁盘满了，项目文件复制不下。腾出些地方再试'
   if (error instanceof GitCommandError) {
     const file = /unable to index file '([^'\n]+)'/.exec(text)?.[1] ?? /open\("([^"\n]+)"\)/.exec(text)?.[1]
+    // git 连自己的 .git 都写不了：是放工作仓库的地方写不进去，不是项目里的文件读不了
+    if (!file && /[\\/\s'"]\.git(?:[\\/][^\n:]*)?['"]?: permission denied/i.test(text)) return '放工作仓库的文件夹写不进去，和你项目里的文件无关。完全退出 DeepSeek Harness（右下角托盘图标右键退出）再打开，回来点“再试一次”；还是不行，看看是不是被杀毒软件拦着'
     if (/permission denied|unable to index file|being used by another process/i.test(text)) return `项目文件夹里${file ? `的“${file}”` : '有文件'}读不了：可能正被别的程序占着，或者没有权限。关掉占着它的程序再试`
     return '用 git 复制项目文件时出错了，详细原因在日志里'
   }

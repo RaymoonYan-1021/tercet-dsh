@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { allocateWorkRepo, countFiles, refuseProjectFolder, setWorkRoot, ThreadsService } from './service.js'
+import { allocateWorkRepo, countFiles, refuseProjectFolder, repoGone, setWorkRoot, ThreadsService } from './service.js'
 import { fakeHost, type FakeHost } from './testing/fake-host.js'
 import type { ThreadsConfig } from './types.js'
 
@@ -159,6 +159,8 @@ describe('project init + sync', () => {
     mkdirSync(a, { recursive: true })
     writeFileSync(join(a, 'x'), 'x')
     expect(allocateWorkRepo('猫和老鼠', 'C:\\a\\猫和老鼠', wr)).toBe(a + '-2')
+    // 这一次运行里拿走过的名字不再用：DSH 不会给原处新建的那个再开一次写权限
+    repoGone(b); expect(allocateWorkRepo('猫和老鼠', 'C:\\b\\猫和老鼠', wr)).toBe(b + '-2')
     expect(allocateWorkRepo('a:b?c', 'C:\\x', wr)).toMatch(/^.*a_b_c-[0-9a-f]{8}$/)
     const big = join(root, 'big')
     mkdirSync(join(big, '.git'), { recursive: true })
