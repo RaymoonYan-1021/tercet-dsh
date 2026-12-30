@@ -10697,7 +10697,6 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
         host = service; native = service.openResource // 少了别的接口时，照 DSH 原来的办法打开还要用它
         if (['openResource', 'openContent', 'tabsIn', 'closeIn', 'active'].some(k => typeof service[k] !== 'function') || !service.mounted || !service.openTabs) throw new Error('这个版本的 DSH 右栏少了大页面要用的接口')
         sr = service; tabTypes = types
-        if (measure({ split }).top) report(PART, '压暗窗口右上角的按钮', new Error('这个版本的 DSH 里没有那块样本，暗底改成从窗口标题栏下面开始'), false)
         if (typeof service.dock !== 'function') report(PART, '放到右栏', new Error('这个版本的 DSH 没有 sidebarRight.dock，菜单里不列“放到右栏”'), false)
         const taken = (address, options) => {
           const from = clicked, path = from && !(options && (options.kind || options.destination)) ? pathOf(address) : ''
