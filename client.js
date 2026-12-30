@@ -3356,11 +3356,11 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
       const dialogs = []
       /**
        * 弹窗的外壳，所有弹窗都用它：遮罩、点外面或按 Esc 关闭、光标进到弹窗里、关掉后回到原处。onClose 不给就关不掉。
-       * fade：暗底用多少毫秒淡入淡出，leaving 变真就开始淡出。不要在外面另给暗底加动画：窗口右上角那三个按钮照这里量到的颜色涂，量的时候它正透明着，那一角就白着。
+       * 暗底从窗口标题栏下面开始（titleBar）。fade：暗底用多少毫秒淡入淡出，leaving 变真就开始淡出。
        */
       function Dialog(props) {
         const { label, onClose, style, children } = props
-        const box = React.useRef(null), close = React.useRef(onClose), undim = React.useRef(() => undefined)
+        const box = React.useRef(null), close = React.useRef(onClose)
         close.current = onClose
         const veil = (frames, fill) => { const mask = box.current && box.current.parentElement; if (props.fade && mask && mask.animate) mask.animate(frames, { duration: props.fade, easing: 'ease-out', fill }) }
         React.useEffect(() => {
@@ -3372,21 +3372,19 @@ ${TAIL_ROW}[data-tercet-dsh-tight="3"] > span:last-child, ${TAIL_ROW}[data-terce
             e.preventDefault(); e.stopPropagation(); close.current()
           }
           window.addEventListener('keydown', onKey)
-          const mask = box.current && box.current.parentElement
-          undim.current = caption.dim(mask ? Number((/([\d.]+)\)$/.exec(getComputedStyle(mask).backgroundColor) || [])[1]) || 0 : 0, props.fade)
           veil([{ backgroundColor: 'transparent' }, {}], 'none')
           return () => {
-            undim.current(); window.removeEventListener('keydown', onKey); dialogs.splice(dialogs.indexOf(me), 1)
+            window.removeEventListener('keydown', onKey); dialogs.splice(dialogs.indexOf(me), 1)
             if (before && before.isConnected && before.focus) before.focus({ preventScroll: true })
           }
         }, [])
-        React.useEffect(() => { if (props.leaving) { undim.current(props.fade); veil([{}, { backgroundColor: 'transparent' }], 'forwards') } }, [props.leaving])
+        React.useEffect(() => { if (props.leaving) veil([{}, { backgroundColor: 'transparent' }], 'forwards') }, [props.leaving])
         const dialog = h('div', {
           onMouseDown: (e) => { if (e.target === e.currentTarget && onClose) onClose() },
-          style: { position: 'fixed', inset: 0, zIndex: 1000, background: C.mask, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
+          style: { position: 'fixed', inset: titleBar() + 'px 0 0', zIndex: 1000, background: C.mask, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
         }, h('div', {
           ref: box, role: 'dialog', 'aria-modal': true, 'aria-label': label, tabIndex: -1,
-          style: { maxWidth: '94vw', maxHeight: '88vh', overflowY: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', outline: 'none', color: C.primary, overflowWrap: 'anywhere', boxShadow: '0 20px 60px rgba(0,0,0,0.25)', ...style },
+          style: { maxWidth: '94vw', maxHeight: 'min(88vh, 100%)', overflowY: 'auto', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', outline: 'none', color: C.primary, overflowWrap: 'anywhere', boxShadow: '0 20px 60px rgba(0,0,0,0.25)', ...style },
         }, ...[].concat(children)))
         return reactDom && reactDom.createPortal ? reactDom.createPortal(dialog, document.body) : dialog
       }
@@ -10208,34 +10206,14 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
     const BIG = { head: 45, bar: 40, chatMin: 320, leftMin: 380, both: 720, open: 180, close: 200, wait: 500, dim: 0.4 }
     const BIG_VIDEO = /^(?:[a-z]:[\\/]|\/(?!\/)).*\.(?:mp4|m4v|webm|mov)$/i // 要有完整路径，后台才取得到
     /**
-     * 桌面版窗口右上角那三个按钮的底色是系统画的，网页里的暗底盖不到它，不管它就像缺了一个角。
-     * DSH 在页面里放着一块看不见的样本（body 底下一个 span，底色 --dsw-specific-sidebar-fill），页首的样式一变就量它一次，照它的颜色去涂那三个按钮（桌面版的 preload：syncWindowsAppearance）。
-     * 所以压暗的办法是在页首放一条只管这块样本的样式：样式撤掉、页面重新打开，DSH 都会自己照原来的颜色涂回去，插件不记颜色、不直接碰系统。
-     * 「应用、编辑」那两个字（data-windows-menu）DSH 放在最上层，也盖不到，跟着一起暗。
+     * 桌面版窗口标题栏多高（全屏、网页版是 0）。铺满窗口的暗底一律从它下面开始，整条标题栏不碰。
+     * 右上角那三个按钮是系统画的，网页的暗底盖不到。不要再去让它们跟着变暗：变色归系统、暗底归网页，两边各画各的，机器一忙就错开，看着就是闪；试过分步变、一下变、等一帧再变，在真的桌面窗口里逐帧录下来都有错开的时候。
      */
-    const caption = (() => {
-      const SAMPLE = 'body>span[style*="--dsw-specific-sidebar-fill"]', holds = new Set()
-      let sheet = null, shade = 0, timer = 0
-      const ready = () => Boolean(document.querySelector(SAMPLE))
-      const paint = () => {
-        if (!shade || !ready()) { if (sheet) { sheet.remove(); sheet = null } return }
-        const dark = (color) => 'color-mix(in srgb,#000 ' + (shade * 100).toFixed(1) + '%,var(' + color + '))!important'
-        if (!sheet) { sheet = document.createElement('style'); sheet.id = 'tercet-dsh-caption'; document.head.appendChild(sheet) }
-        sheet.textContent = SAMPLE + '{background-color:' + dark('--dsw-specific-sidebar-fill') + ';color:' + dark('--dsw-alias-label-primary') + '}[data-windows-menu]{filter:brightness(' + (1 - shade).toFixed(3) + ')}'
-      }
-      /** 跟着暗底一起淡进淡出。系统那一块没有动画，分几步涂；用定时器，窗口缩到最小时也走得完。 */
-      const turn = (ms) => {
-        clearTimeout(timer)
-        const from = shade, to = 1 - [...holds].reduce((left, h) => left * (1 - h.alpha), 1), since = Date.now()
-        const step = () => { const k = ms ? Math.min(1, (Date.now() - since) / ms) : 1; shade = from + (to - from) * (1 - (1 - k) ** 2); paint(); if (k < 1) timer = setTimeout(step, 30) }
-        step()
-      }
-      return {
-        ready,
-        /** 铺了一层多黑的暗底（0 到 1）。返回收掉这一层的函数。 */
-        dim: (alpha, ms) => { const mine = { alpha }; holds.add(mine); turn(ms); return (out) => { if (holds.delete(mine)) turn(out) } },
-      }
-    })()
+    const titleBar = () => {
+      const root = typeof document === 'undefined' ? null : document.documentElement
+      const high = root && root.hasAttribute && root.hasAttribute('data-windows-titlebar') && !root.hasAttribute('data-fullscreen') ? parseFloat(root.style.getPropertyValue('--dsh-windows-titlebar-height')) || 0 : 0
+      return high && high + 1 / (window.devicePixelRatio || 1) // 窗口没最大化时，系统那三个按钮比网页的标题栏低 1 个屏幕像素：让开这一条，暗底的上沿才是平的
+    }
     const SHOWN_IMAGE = /\.(?:png|jpe?g|gif|webp|bmp|ico|svg|avif)$/i, BIG_IMAGE = new RegExp(/^(?:[a-z]:[\\/]|\/(?!\/)).*/.source + SHOWN_IMAGE.source, 'i') // 网络路径不去碰，照旧交给 DSH 的查看器
     const SHOWN_SOUND = /\.(?:mp3|wav|m4a|aac|ogg|oga|opus|flac|weba)$/i, BIG_SOUND = new RegExp(/^(?:[a-z]:[\\/]|\/(?!\/)).*/.source + SHOWN_SOUND.source, 'i')
     /** 谁都看不了的。后台认过内容的有 raw；从链接点开的、以前放的没有，照后缀认几样常见的。 */
@@ -10313,7 +10291,7 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
     }
     const bigPage = (() => {
       const MIDDLE = 'middle', PART = '大页面', listeners = new Set(), sid = (id) => String(id).replace(/[^\w-]/g, ''), sameSession = (a, b) => sessionKey(a) === sessionKey(b)
-      let sr = null, tabTypes = null, host = null, native = null, sheet = null, now = null, going = null, clicked = null, split = 2 / 3, serial = 0, warned = false, broken = false, noFloat = false, noVideo = false, noRow = false, leave = null, looking = null, undim = null, frames = 0, moved = 0, owed = false, arriving = false, parting = false; const backs = []
+      let sr = null, tabTypes = null, host = null, native = null, sheet = null, now = null, going = null, clicked = null, split = 2 / 3, serial = 0, warned = false, broken = false, noFloat = false, noVideo = false, noRow = false, leave = null, looking = null, frames = 0, moved = 0, owed = false, arriving = false, parting = false; const backs = []
       /** 事件回调、定时器里的事都包一层：这里出错不能连累 DSH。 */
       const safely = (doing, run) => (...args) => { try { return run(...args) } catch (error) { report(PART, doing, error, false); return undefined } }
       const later = (run, ms) => setTimeout(safely('等一下再看', run), ms || 0)
@@ -10333,14 +10311,14 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       // ---- 尺寸 ----
       /** 外框、左右各多宽；head 是标题栏多高，rule 是中间那条线多粗。show：两边都有 / 只有内容 / 只有对话（窗口太窄，或收起了对话）。top：暗底从哪里开始铺——右上角那三个按钮压不暗的，整条窗口标题栏都不压，免得单单缺一个角。 */
       const measure = (at) => {
-        const w = window.innerWidth, hgt = window.innerHeight, root = document.documentElement
-        const bar = root.hasAttribute('data-windows-titlebar') && !root.hasAttribute('data-fullscreen') ? parseFloat(root.style.getPropertyValue('--dsh-windows-titlebar-height')) || 0 : 0
+        const w = window.innerWidth, hgt = window.innerHeight
+        const bar = titleBar()
         // 每条边都落在屏幕真的像素上（系统缩放 125%、150% 时一个 CSS 像素不是整数个）：外框、标题栏、右边的对话是分开画的几层，落在半个像素上时各自往不同的方向取整，边就差出一格，把外框那条细线盖掉一截
         const dpr = window.devicePixelRatio || 1, snap = (v) => Math.round(v * dpr) / dpr, head = snap(BIG.head), rule = Math.max(1, Math.floor(dpr)) / dpr
         const x = snap(Math.max(12, Math.round(w * 0.0235))), edge = Math.max(12, Math.round(hgt * 0.0428)), y = snap(Math.max(edge, bar + 6)), width = snap(w - x) - x, height = snap(hgt - edge) - y
         const narrow = width < BIG.both, show = !at.seat && !at.coming ? 'left' : narrow ? at.side : at.folded ? 'left' : 'both'
         const left = show === 'left' ? width : show === 'chat' ? 0 : snap(Math.min(width - rule - BIG.chatMin, Math.max(BIG.leftMin, (width - rule) * at.split)))
-        return { x, y, top: bar && !caption.ready() ? bar : 0, width, height, head, rule, narrow, show, left, chat: show === 'both' ? width - rule - left : show === 'chat' ? width : 0 }
+        return { x, y, top: bar, width, height, head, rule, narrow, show, left, chat: show === 'both' ? width - rule - left : show === 'chat' ? width : 0 }
       }
 
       // ---- 样式：把右栏那一格、浮动面板摆到大页面里 ----
@@ -10352,8 +10330,6 @@ body[data-tercet-dsh-look] [data-tercet-dsh-room] [data-chat-flow-kind="turn-tai
       const paint = () => {
         if (arriving) return // 还没挪：样子留好了再画（carry）
         const at = now || going, hidden = Boolean(at && at.waiting) // 两边都摆到位了，等内容出来，还不给看（borrow）
-        if (now && !hidden && !undim) undim = caption.dim(BIG.dim, now.shaded ? 0 : BIG.open)
-        else if (!now && undim) { undim(going ? BIG.close : 0); undim = null }
         // 收场：样式不在这里撤。淡出的动画就定义在这份样式里，界面下一拍才把大页面拿掉，先撤的话它会没了淡出、整张原样闪回来一帧（swept）
         if (!at) { if (!frames) swept(); return }
         const m = measure(at), dock = '[data-sidebar-right-session="' + sid(at.owner) + '"] ', round = 13, leaving = !now

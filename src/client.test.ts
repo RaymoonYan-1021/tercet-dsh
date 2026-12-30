@@ -122,7 +122,7 @@ function bigPageCore(win: Record<string, unknown>, feeds: Record<string, unknown
   const source = readFileSync(join(here, '..', 'client.js'), 'utf8'), from = source.indexOf("    const BIG_KIND = "), to = source.indexOf('\n    })()\n', source.indexOf('    const bigPage = (() => {'))
   expect(from > 0 && to > from).toBe(true)
   const root = { hasAttribute: (n: string) => n === 'data-windows-titlebar' && Boolean(win.titlebar), style: { getPropertyValue: () => win.titlebar ? win.titlebar + 'px' : '' } }
-  return new Function('window', 'document', 'sessionKey', 'stateFeeds', 'report', source.slice(from, to) + '\n    })(); return bigPage')(win, { documentElement: root, querySelector: (q: string) => /sidebar-fill/.test(q) && win.sample ? {} : null, ...win.document as object }, (id: string) => String(id).replace(/^session-/, ''), new Map(Object.entries(feeds).map(([id, threads]) => [id, { value: { threads } }])), () => undefined)
+  return new Function('window', 'document', 'sessionKey', 'stateFeeds', 'report', source.slice(from, to) + '\n    })(); return bigPage')(win, { documentElement: root, querySelector: () => null, ...win.document as object }, (id: string) => String(id).replace(/^session-/, ''), new Map(Object.entries(feeds).map(([id, threads]) => [id, { value: { threads } }])), () => undefined)
 }
 
 /** 猜下一句管事的那一半，单独拿出来跑：输入框、后台、DSH 给的接口都由考题给。 */
@@ -182,20 +182,8 @@ describe('大页面', () => {
     expect(size(700, 800)).toMatchObject({ narrow: true, show: 'left', left: 668, chat: 0 })
     expect(size(700, 800, { side: 'chat' })).toMatchObject({ show: 'chat', left: 0, chat: 668 })
     for (const more of [{ folded: true }, { seat: null }]) expect(size(1707, 1019, more)).toMatchObject({ show: 'left', left: 1627, chat: 0 })
-    // 右上角那三个按钮能跟着压暗的，暗底铺满整个窗口；不能的，整条窗口标题栏都不压，不单单缺一个角
-    expect(size(1280, 600, {}, { titlebar: 40, sample: true })).toMatchObject({ y: 46, top: 0 }); expect(size(1280, 600, {}, { titlebar: 40 })).toMatchObject({ y: 46, top: 40 }); expect(size(1280, 600)).toMatchObject({ top: 0 })
-  })
-  it('窗口右上角那三个按钮：跟着暗底分几步压暗，叠着弹窗更暗；都收掉以后，页首那条样式不能留着（DSH 是看它没了才涂回原来的颜色）；没有那块样本就什么都不放', () => {
-    vi.useFakeTimers()
-    try {
-      const made: { textContent: string; on: boolean; remove(): void }[] = [], document = { createElement: () => { const el = { textContent: '', on: false, remove() { el.on = false } }; made.push(el); return el }, head: { appendChild: (el: { on: boolean }) => { el.on = true } } }
-      const load = (sample: boolean) => { const source = readFileSync(join(here, '..', 'client.js'), 'utf8'), from = source.indexOf('    const caption = (() => {'), to = source.indexOf('\n    })()\n', from); return new Function('document', source.slice(from, to) + '\n    })(); return caption')({ ...document, querySelector: () => sample ? {} : null }) as { dim(alpha: number, ms?: number): (ms?: number) => void } }
-      const now = () => made.filter(el => el.on).map(el => /#000 ([\d.]+)%/.exec(el.textContent)![1])
-      const caption = load(true), off = caption.dim(0.4, 180); expect(now()).toEqual([]); vi.advanceTimersByTime(60); expect(Number(now()[0])).toBeGreaterThan(5); vi.advanceTimersByTime(200); expect(now()).toEqual(['40.0'])
-      const box = caption.dim(0.5); expect(now()).toEqual(['70.0']); box(); expect(now()).toEqual(['40.0'])
-      off(200); vi.advanceTimersByTime(90); expect(Number(now()[0])).toBeLessThan(20); vi.advanceTimersByTime(200); expect(now()).toEqual([]); off(); expect(now()).toEqual([])
-      const none = load(false).dim(0.4); expect(now()).toEqual([]); none()
-    } finally { vi.useRealTimers() }
+    // 暗底从窗口标题栏下面开始：右上角那三个按钮是系统画的，盖不到，跟着变色会闪
+    expect(size(1280, 600, {}, { titlebar: 40 })).toMatchObject({ y: 47, top: 41 }); expect(size(1280, 600)).toMatchObject({ top: 0 })
   })
   it('能跑脚本的网页小窗连不到 dsh-app:：写上 sandbox 的那一刻就加上限制；只在桌面版装、最先装；拆得干净', () => {
     const source = readFileSync(join(here, '..', 'client.js'), 'utf8'), a = source.indexOf('    // ---- 小窗的限制：开头 ----'), b = source.indexOf('    // ---- 小窗的限制：结尾 ----')
