@@ -143,14 +143,25 @@ export interface ThreadProject {
   opened?: string
   /** 新建项目后中控自己先看的那一遍（firstlook.ts）。只有从「项目」页新建的项目才有；有了就不会再看第二遍 */
   firstLook?: import('./firstlook.js').FirstLookRecord
+  /** 各个分支往项目里写回的，一次一笔，旧的在前，只留最近的（landings.ts）：正在干的别的分支照它知道谁写回了什么 */
+  landings?: Landing[]
   createdAt: string
 }
+
+/**
+ * 一个分支的一版写进了项目（landings.ts）。seq 是先后的编号，一直往上加；by 是哪个分支（id），name、title 是当时叫什么（分支后来可能删掉）；
+ * pkg、base、head 是哪一版；main 是写回后的主线在哪个提交（没同步成的是空的）；paths 只记前面的一些，total 是一共几个；shared 是它交付时写的“别的分支可能用到的”；
+ * undone：又撤销了，是什么时候（同一套编号）。
+ */
+export interface Landing { seq: number; by: string; name: string; title: string; pkg: string; base: string; head: string; main: string; paths: string[]; total: number; shared?: string; undone?: number }
+/** 一版改动删改了另一个分支先前写回的多少行：who 是那个分支的标题，带引号（收拾过，说给用户听的也用它），files 是头几个文件，total 是一共几个。 */
+export interface Undid { by: string; who: string; lines: number; files: string[]; total: number }
 
 /** 前面一个分支的样子：结论、交付说明的指纹（没有就是没交过），各份文档改到第几次；busy：已经说过它又没做完了。 */
 export interface AheadMark { report?: string; summary?: string; docs: Record<string, number>; busy?: true }
 /**
  * 通气（分支之间、分支和中控互相说自己的情况）里等着一个对话去读的一条。from 是说话的分支，没有就是中控说的；text 是说的话（收拾过，一行）。
- * overlap：不是谁说的，是插件告诉它“from 和你要改同一处”，这时 text 空着，scopes 是重叠的头几处、total 是一共几处。
+ * overlap：不是谁说的，是插件告诉它“from 刚改了你也改过的文件”（branch-files.ts），这时 text 空着，scopes 是头几个文件、total 是一共几个。
  * offered：已经跟着哪一步交给它了（那条消息的编号、什么时候、交过几次），在它的对话记录里看到了才划掉。missed：那一步过去了，对话记录里没有，确定没读到；没有这一项的还说不准。
  * ask：本来是问它的，那时叫不起来，只留了这一句（asks.ts）：后来真去问它了，这一句就收回。
  */
@@ -184,6 +195,8 @@ export interface ThreadSummary {
   changes: string; reason: string; verify: string; risks: string
   /** 写给不看代码的人的一句话：写回以后项目里会有什么不同。加这一项之前交的没有 */
   plain?: string
+  /** 改了哪些别的分支可能用到的：名字、参数、返回值、文件位置、约定。没有就没填 */
+  shared?: string
 }
 
 export interface PackageChange { path: string; type: 'A' | 'M' | 'D'; oldBlob?: string; newBlob?: string; added?: number; removed?: number; binary?: boolean }
@@ -198,6 +211,12 @@ export interface ThreadPackage {
   plain?: string
   /** 这一版不是分支交的：写回时项目里有别的改动，插件自己合进来以后重新出的，分支没有再验证过 */
   mergedIn?: true
+  /** 合好的这一版请分支照着核对过没有（landings.ts 的 recheck），一版只请一次：asked 请了；done 它核对完了，没有再改 */
+  mergeCheck?: 'asked' | 'done'
+  /** 出这个包时交的“别的分支可能用到的” */
+  shared?: string
+  /** 这一版删改了别的分支先前写回的（landings.ts 的 undid）；没有就没有这一项 */
+  undid?: Undid[]
   /** 写回被拒以后，插件已经替这个包自己合过一次（成没成都算）：一个包只试一次 */
   mergeTried?: true
   /** 写回以后记下的新基线（工作仓库里的一个提交）：这个包的改动从此算项目的一部分 */
@@ -354,6 +373,8 @@ export interface ThreadRecord {
   brief?: import('./orchestrate.js').Brief
   /** 要等哪几个分支先完成（分支 id） */
   after?: string[]
+  /** after 里哪几个是插件自己排的（两边写了同一个文件），不是中控照用户的话排的：前面那个停着、出错、点了不写回时，这几个不再等（orchestrate.ts 的 waitingFor） */
+  afterAuto?: string[]
   /** 模型是用户亲自选的：不再自动升档 */
   modelByUser?: boolean
   /** 没交付就停下了：early = 自己停的，user = 用户让停的；再开口就清掉 */
@@ -490,7 +511,16 @@ export interface ThreadRecord {
    * 存它不经过 updateThread
    */
   ahead?: { start: Record<string, AheadMark>; told: Record<string, AheadMark>; note?: { id: string; marks: Record<string, AheadMark>; n: number; read?: true } }
-  /** 通气：已经告诉过它“和你要改同一处”的那几个分支（分支 id），一对只说一次 */
+  /**
+   * 别的分支写回的，告诉过它没有（landings.ts，编号见 Landing）：start 是它开工时到了哪一号，told 是说到了哪一号；note 是最近说的那一条提示，第几次说，看到了就划掉。
+   * 存它不经过 updateThread
+   */
+  landings?: { start: number; told: number; note?: { id: string; upTo: number; n: number } }
+  /** 交付前因为别的分支写回的退回过它（landings.ts 的 hold）：ids 是为哪几次写回退的，一次写回只为它退一回；step 是退回的时候走到第几步；open：退了还没交成，再交就放行 */
+  heldBack?: { ids: number[]; step: number; open?: true }
+  /** 这个分支（和它的子 Agent）用工具改过、还没写进项目的文件，相对副本、用 / 分隔，最多 200 个（branch-files.ts）。写回以后划掉；记它不经过 updateThread */
+  touched?: string[]
+  /** 和哪个分支为哪个文件互相说过了，一项是“分支 id 空格 小写的路径”；两边都记着才算说过。写回以后划掉，再撞上就再说 */
   tellPeers?: string[]
   repositoryRoot?: string
   provider: string

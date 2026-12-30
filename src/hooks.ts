@@ -219,9 +219,9 @@ export function hooksFor(ctx: HostContext, service: ThreadsService) {
     // 别的分支、中控说给它的情况（tell.ts）：只接在本来就要走的这一步后面，绝不为它多走一步、多开一轮。
     // 第 2 步以后什么都没领到的，是工具有了结果接着走的一步，一定会走；领到过东西的，要筛完还有剩（或者插件自己有话要接）才一定会走：
     // 一轮快结束时只领到一条被筛掉的通知，这一轮就该结束，这时接上去就成了替它多调一次模型。DSH 没说第几步的，按第一步办
-    // 排在它前面的分支后来又变了的（ahead.ts），也只接在这样的一步后面
+    // 排在它前面的分支后来又变了的（ahead.ts）、别的分支写回了的（landings.ts），也只接在这样的一步后面
     // 用户中途改了要求、分支带给它的（是帮手时），和哪句话帮手没赶上（是分支时），也一样（kid-tell.ts）
-    if ((step > 1 && !claimed.length) || kept.length || notes.length) notes.push(...await service.ahead.hand(agent, opening), ...await service.tells.hand(agent), ...await service.asks.hand(agent), ...await service.kidTell.hand(agent, messages), ...await service.kidTell.missed(agent))
+    if ((step > 1 && !claimed.length) || kept.length || notes.length) notes.push(...await service.ahead.hand(agent, opening), ...await service.landings.hand(agent, opening), ...await service.tells.hand(agent), ...await service.asks.hand(agent), ...await service.kidTell.hand(agent, messages), ...await service.kidTell.missed(agent))
     return kept === decision.messages && !notes.length && !before.length ? decision : { ...decision, messages: [...before, ...kept, ...notes] }
   }
   return { preStep, ours, oursByPreset }

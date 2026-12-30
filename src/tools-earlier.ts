@@ -60,7 +60,7 @@ function handedDown(threads: ThreadsService, a: ThreadRecord, docs: readonly Sho
   const who = nameIn(a), s = a.summary, extra: string[] = []
   const text = [
     a.report ? '# 结论\n' + a.report : '',
-    s ? `# 交付说明\n${s.plain ? `写回以后：${s.plain}\n` : ''}改了什么：${s.changes}\n为什么：${s.reason}\n怎么验证：${s.verify}\n风险：${s.risks}` : '',
+    s ? `# 交付说明\n${s.plain ? `写回以后：${s.plain}\n` : ''}改了什么：${s.changes}\n为什么：${s.reason}\n怎么验证：${s.verify}${s.shared ? `\n别的分支可能用到的改动：${s.shared}` : ''}\n风险：${s.risks}` : '',
   ].filter(Boolean).join('\n\n')
   if (!(from > 1)) {
     const at = fileAt(a, true), files = (a.shown ?? []).flatMap(x => x.kind === 'file' && x.path ? [`- ${titleIn(x)}：${at(x.path)}`] : []), writing = threads.docs.writing(a).length

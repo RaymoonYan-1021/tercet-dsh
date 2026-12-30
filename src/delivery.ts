@@ -13,9 +13,9 @@ import { log } from './log.js'
 import { nextRound } from './reviewed.js'
 import { runWriteback } from './routes.js'
 import { dshHome, PACKAGE_DIR, UserFacingError, type ThreadsService } from './service.js'
-import type { PackageChange, SandboxExecutionPolicy, ThreadPackage, ThreadProject, ThreadRecord, ThreadSummary } from './types.js'
+import type { PackageChange, SandboxExecutionPolicy, ThreadPackage, ThreadProject, ThreadRecord, ThreadSummary, Undid } from './types.js'
 import { calledName } from './names.js'
-import { leftUnwritten, outsideScopes } from './orchestrate.js'
+import { leftUnwritten, outsideScopes, undidText } from './orchestrate.js'
 import { holdsUnwritten, voided, VOIDED_SAID } from './unwritten.js'
 import { gitlinkPaths, safeFileName } from './util.js'
 
@@ -91,8 +91,8 @@ export function commandsFor(project: ThreadProject, pkgName: string): { check: s
   }
 }
 
-/** left：这一版只是用户从分支交的那一版里挑出来的，另外还有这么多个文件没挑（pickLocked 出的）。 */
-function deliveryNote(project: ThreadProject, t: ThreadRecord, summary: ThreadSummary, entries: ChangeEntry[], pkgName: string, checkRan: boolean, merged: boolean, left = 0): string {
+/** merged：这一版是插件合出来的，checked 是合好以后请分支核对过一轮。undid：这一版删改了别的分支写回的。left：这一版只是用户从分支交的那一版里挑出来的，另外还有这么多个文件没挑（pickLocked 出的）。 */
+function deliveryNote(project: ThreadProject, t: ThreadRecord, summary: ThreadSummary, entries: ChangeEntry[], pkgName: string, checkRan: boolean, merged: boolean | 'checked', undid: readonly Undid[] = [], left = 0): string {
   const cmds = commandsFor(project, pkgName)
   const count = (k: string) => entries.filter(e => e.type === k).length
   return [
@@ -103,7 +103,8 @@ function deliveryNote(project: ThreadProject, t: ThreadRecord, summary: ThreadSu
     `- 改动：新增 ${count('A')} 个，修改 ${count('M')} 个，删除 ${count('D')} 个`,
     `- 检查命令：${project.checkCommand ? (checkRan ? `已在副本里跑过并通过：${project.checkCommand}` : project.checkCommand) : '没跑检查（项目没设置检查命令）'}`,
     ...left ? [`- 这一版只有用户挑出来的 ${entries.length} 个文件，另外 ${left} 个他没挑，不在这个包里，还留在分支里。分支交付时的验证是连那 ${left} 个一起做的，只写这一部分没有单独验证过`] : [],
-    ...merged ? ['- 这一版是插件把项目里别的改动合进来以后重新出的，下面的说明是分支当时写的，合完以后它没有再验证过'] : [],
+    ...merged ? ['- 这一版是插件把项目里别的改动合进来以后重新出的，下面的说明是分支当时写的，' + (merged === 'checked' ? '合好以后插件请它核对过一轮，它没有再改' : '合完以后它没有再验证过')] : [],
+    ...undid.length ? [`- 这一版删改了${undidText(undid)}`] : [],
     '',
     ...summary.plain ? ['## 写回以后', summary.plain, ''] : [],
     '## 改了什么', summary.changes, '',
@@ -125,6 +126,9 @@ function deliveryNote(project: ThreadProject, t: ThreadRecord, summary: ThreadSu
     '',
   ].join('\n')
 }
+
+/** 插件合出来的那一版，交付说明里怎么说它验证过没有。 */
+const checkedNote = (pkg: ThreadPackage): boolean | 'checked' => pkg.mergedIn ? pkg.mergeCheck === 'done' ? 'checked' : true : false
 
 /** 除了 ~$ 开头的（Office 打开文档时的临时文件），其余都算。 */
 export const NOT_OFFICE_TEMP = ['.', ':(exclude,glob)**/~$*']
@@ -656,6 +660,7 @@ export class Delivery {
   /** 撤销写回之后：同步主线，并把改动留在分支里。没做成也记着，下次开工再做。要在项目锁里调用。 */
   async undoneLocked(threadId: string): Promise<void> {
     const service = this.service, t = await service.updateThread(threadId, cur => ({ ...cur, ...cur.package ? { package: { ...cur.package, undone: true } } : {} }))
+    await service.landings.undo(t)
     const project = service.projects.get(t.projectId)
     if (!project) return
     const policy = service.policyFor(project)
@@ -1153,14 +1158,19 @@ export class Delivery {
     }
     const recordedChanges = entries.map(e => ({ ...e, ...numstat.get(e.path) ?? {} }))
 
-    const { pkgName, dir, zipPath } = await this.zipUp(project, t, policy, base, head, entries, name => deliveryNote(project, t, summary, entries, name, checkRan, merged))
+    // 别的分支先前写回的，这一版删改了多少：照实写，有意没意看交付的风险
+    const undid = await service.landings.undid(project, t, policy, base, head, entries)
+
+    const { pkgName, dir, zipPath } = await this.zipUp(project, t, policy, base, head, entries, name => deliveryNote(project, t, summary, entries, name, checkRan, merged, undid))
 
     const count = (k: string) => entries.filter(e => e.type === k).length
     const changeLine = `改动：新增 ${count('A')} 个，修改 ${count('M')} 个，删除 ${count('D')} 个。`
 
     const outside = outsideScopes(entries.map(e => e.path), t.writeScopes)
     // 那句“写回以后会有什么不同”跟着这个包走：以后再交新的一版，旧包旁边不会摆着新的话
-    const noted = { ...outside.length ? { outOfScope: outside } : {}, ...summary.plain ? { plain: summary.plain } : {}, ...merged ? { mergedIn: true as const } : {}, ...replacesPicked(t, merged) }
+    const noted = { ...outside.length ? { outOfScope: outside } : {}, ...summary.plain ? { plain: summary.plain } : {}, ...summary.shared ? { shared: summary.shared } : {}, ...undid.length ? { undid } : {}, ...merged ? { mergedIn: true as const } : {}, ...replacesPicked(t, merged) }
+    // 出成了：交付前退回过的那一次了结，下一版有新的还能再退
+    const settled = t.heldBack?.open ? { heldBack: { ...t.heldBack, open: undefined } } : {}, undidLine = undid.length ? [`这一版删改了${undidText(undid)}：最后的回复里用一句平常话告诉用户改掉了什么、为什么。`] : []
 
     // 直接改项目（用户本人授权过）：包放在分支碰不到的 DSH 数据目录里，出包后自动检查、备份再写回，不给命令。
     if (t.direct) {
@@ -1170,14 +1180,14 @@ export class Delivery {
       copyFileSync(zipPath, target)
       rmSync(dir, { recursive: true, force: true })
       await service.updateThread(t.id, {
-        status: 'packaged', summary, failure: undefined, report: undefined, mergedAhead: undefined,
+        status: 'packaged', summary, failure: undefined, report: undefined, mergedAhead: undefined, ...settled,
         package: { name: pkgName, zipPath: target, base, head, paths: entries.map(e => e.path), changes: recordedChanges, ...noted },
       })
       // 写回要在项目锁外面做（写回后的核对会再拿一次项目锁）
       return DIRECT_APPLY + [
         `已直接改到项目文件夹 ${project.liveFolder}。${changeLine}`,
         ...entries.map(e => `- ${e.type === 'A' ? '新增' : e.type === 'D' ? '删除' : '修改'} ${e.path}`),
-        '原文件已备份，需要撤销时在右栏点“撤销写回”。',
+        '原文件已备份，需要撤销时在右栏点“撤销写回”。', ...undidLine,
       ].join('\n')
     }
 
@@ -1193,7 +1203,7 @@ export class Delivery {
 
     // 新的一版记下的同一下，把“插件合进来还没出成包”的记号划掉：包里有没有分支没验证过的东西，从此看包上的 mergedIn
     const packed: Partial<ThreadRecord> = {
-      status: 'packaged', summary, failure: undefined, ...merged ? {} : { report: undefined }, mergedAhead: undefined,
+      status: 'packaged', summary, failure: undefined, ...merged ? {} : { report: undefined }, mergedAhead: undefined, ...settled,
       package: { name: pkgName, zipPath: target, base, head, paths: entries.map(e => e.path), changes: recordedChanges, ...noted },
     }
     if (!rest) await service.updateThread(t.id, { ...packed, ...nextRound(service.threads.get(t.id) ?? t) })
@@ -1208,7 +1218,7 @@ export class Delivery {
     const block = (cmd: string) => ['```powershell', cmd, '```'].join('\n')
     return [
       `写回包已出好：${pkgName}.zip，在下载文件夹里。${changeLine.trim()}`,
-      '最后回复里不要贴这段话，也不要贴路径和命令：用户点这个分支底部的“写回到项目”就行。',
+      '最后回复里不要贴这段话，也不要贴路径和命令：用户点这个分支底部的“写回到项目”就行。', ...undidLine,
       ...project.publishCommand ? ['这个项目设置了发布命令，把下面这个代码块原样放进回复，写明“写回以后要发布时运行”：', block(cmds.publish)] : [],
     ].join('\n')
   }
@@ -1287,7 +1297,7 @@ export class Delivery {
       if (!existsSync(dirname(pkg.zipPath))) return `放压缩包的文件夹不存在：${dirname(pkg.zipPath)}`
       const entries: ChangeEntry[] = pkg.changes.map(c => ({ path: c.path, type: c.type, ...c.oldBlob ? { oldBlob: c.oldBlob } : {}, ...c.newBlob ? { newBlob: c.newBlob } : {} }))
       const said = t.summary ?? { changes: '', reason: '', verify: '', risks: '' }
-      const { dir, zipPath } = await this.zipUp(project, t, policy, pkg.base, pkg.head, entries, n => deliveryNote(project, t, said, entries, n, false, Boolean(pkg.mergedIn), pkg.pickedFrom?.left.length), pkg.name)
+      const { dir, zipPath } = await this.zipUp(project, t, policy, pkg.base, pkg.head, entries, n => deliveryNote(project, t, said, entries, n, false, checkedNote(pkg), pkg.undid, pkg.pickedFrom?.left.length), pkg.name)
       try { copyFileSync(zipPath, pkg.zipPath) } finally { rmSync(dir, { recursive: true, force: true }) }
       log.info('写回', `${t.name}：压缩包不在了，照原来那一版重新打了一份`, { 包: pkg.name })
       return ''
@@ -1360,7 +1370,8 @@ export class Delivery {
       await this.git(policy, repo, ['update-ref', anchor, seam])
     }
     // 检查命令是连着没挑的一起跑的，这一部分没有单独跑过：说明里不写“跑过并通过”
-    const { pkgName: name, dir, zipPath } = await this.zipUp(project, t, policy, pkg.base, head, entries, n => deliveryNote(project, t, t.summary!, entries, n, false, Boolean(pkg.mergedIn), left.length))
+    const undid = await service.landings.undid(project, t, policy, pkg.base, head, entries)
+    const { pkgName: name, dir, zipPath } = await this.zipUp(project, t, policy, pkg.base, head, entries, n => deliveryNote(project, t, t.summary!, entries, n, false, checkedNote(pkg), undid, left.length))
     const target = join(project.downloadsDir, `${name}.zip`)
     try {
       await service.updateThread(t.id, cur => expecting(cur, { name, zipPath: target }))
@@ -1371,7 +1382,7 @@ export class Delivery {
     await service.updateThread(t.id, cur => ({
       ...cur, package: {
         name, zipPath: target, base: pkg.base, head, paths: entries.map(e => e.path), changes: chosen,
-        ...outside.length ? { outOfScope: outside } : {}, ...pkg.plain ? { plain: pkg.plain } : {}, ...pkg.mergedIn ? { mergedIn: true as const } : {}, ...pkg.mergeTried ? { mergeTried: true as const } : {}, ...pkg.rest ? { rest: true as const } : {},
+        ...outside.length ? { outOfScope: outside } : {}, ...pkg.plain ? { plain: pkg.plain } : {}, ...pkg.shared ? { shared: pkg.shared } : {}, ...undid.length ? { undid } : {}, ...pkg.mergedIn ? { mergedIn: true as const } : {}, ...pkg.mergeCheck ? { mergeCheck: pkg.mergeCheck } : {}, ...pkg.mergeTried ? { mergeTried: true as const } : {}, ...pkg.rest ? { rest: true as const } : {},
         ...left.length ? { pickedFrom: { whole, join: seam, left } } : {},
       },
     }))
@@ -1566,6 +1577,8 @@ export class Delivery {
     }
     const done = await service.updateThread(t.id, { status: 'written-back' })
     try { if (!done.package?.landed) await this.landed(project, done, policy, main, hidden) } catch (error) { log.warn('基线', `${t.name}：写回后没能记下新基线，下次开工再补`, error) }
+    // 正在干的别的分支照这一笔知道谁写回了什么（landings.ts）
+    await service.landings.record(done, main)
     return { ok: true, message: `核对通过：${calledName(t)}的 ${wanted.size} 个文件已经和项目文件夹一致，状态改为“已写回”。主线已同步。` }
   }
 }

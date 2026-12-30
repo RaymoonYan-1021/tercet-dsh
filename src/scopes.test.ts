@@ -1,8 +1,8 @@
 /**
- * 开分支先说会改到哪；和还没做完的分支有重叠只提醒、不排队，照常同时做（写回时不是同一处的，插件会自己合）。
- * 中控自己用 after 排了先后的：前面那个写回了、标成已完成、删掉了，后面的自己开始；前面那个停着不动，后面的要写明它停在哪。
+ * 开分支先说会改到哪。和还没做完的分支写的是同一个文件：插件自动排在它后面；只是同一个文件夹、哪里都可能改的，照常同时做。
+ * 排了先后的：前面那个写回了、标成已完成、删掉了，后面的自己开始；前面那个停着不动，后面的要写明它停在哪。
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -21,8 +21,8 @@ afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
 const said = (text: string, n = 0) => ({ type: 'user/message', data: { id: `m${n}`, source: { kind: 'user', rpcId: 'r' + n }, content: [{ type: 'text', text }] } })
 const WORDS = '把登录、导出、文档都弄一下，再查查为什么慢，另外新开一个分支'
-/** 有重叠时提醒中控的那句话的后半句。 */
-const ADVICE = '不是同一处就可以同时做，写回时遇到同一个文件别处的改动，插件会自己合；会改到同几行的，该用 after 排先后。'
+/** 有重叠、照常同时开的，回给中控的那句话的后半句。 */
+const BOTH = '，不用你排先后：真改到同一个文件时，插件会当场告诉两边。'
 
 async function setup() {
   const h = fakeHost(root), opened: string[] = [], tools = new Map<string, any>(), worker = new Map<string, any>(), events: unknown[] = [said(WORDS)]
@@ -68,52 +68,40 @@ describe('开分支先说会改到哪', () => {
   })
 })
 
-describe('和还没做完的分支改同一处：只提醒，不排队', () => {
-  it('照常马上开工，回复里提醒一句：和谁、哪一处、什么时候该排先后；不相干的没有这句', async () => {
+describe('两边写的是同一个文件：自动排在后面', () => {
+  it('不用中控排：登记成等它，回话说清和谁、哪个文件；大小写不同、文件还没有的一样；写回了就自己开始', async () => {
+    const x = await setup(); mkdirSync(join(root, 'src')); writeFileSync(join(root, 'src', 'a.ts'), '')
+    await x.create('甲', ['src/a.ts', 'docs']); await x.create('乙', ['src/new.ts'])
+    expect(await x.create('丙', ['SRC/A.ts', 'src/new.ts'])).toBe('已登记「丙」（branch-3）（一般，m / high），等「甲」、「乙」完成（写回、有结论或标成已完成）后自动开始。\n和「甲」都要改 SRC/A.ts，和「乙」都要改 src/new.ts，插件已经把它排在「甲」「乙」后面，等「甲」「乙」写回后自动开始。')
+    expect(x.byTitle('丙')).toMatchObject({ status: 'queued', after: [x.byTitle('甲').id, x.byTitle('乙').id] }); expect(x.waits('丙')).toEqual(['甲', '乙'])
+    for (const t of ['甲', '乙']) { x.idle(t); await x.s.updateThread(x.byTitle(t).id, { status: 'written-back' }) }
+    expect(await x.queue()).toEqual(['branch-3'])
+  })
+
+  it('一步里连着开两个的也排；写的是文件夹、带 * 的、只调查的不排；停着的、他点了不写回的不排在它后面，不然一直等下去', async () => {
+    const x = await setup(); mkdirSync(join(root, 'src'))
+    const [, second] = await Promise.all([x.create('甲', ['a.ts', 'src', 'docs/*.md']), x.create('乙', ['a.ts'])])
+    expect(second).toContain('插件已经把它排在「甲」后面')
+    for (const scope of ['src', 'docs/*.md']) expect(await x.create('同一个 ' + scope, [scope])).toContain('已开分支')
+    expect(await x.create('查', ['a.ts'], { kind: 'research' })).toContain('已开分支')
+    await x.s.updateThread(x.byTitle('乙').id, { status: 'resolved' }); await x.s.updateThread(x.byTitle('甲').id, { stopped: 'user' })
+    expect(await x.create('丙', ['a.ts'])).toContain('已开分支「丙」（branch-6）（一般，m / high），在右栏。\n和「甲」都可能改到 a.ts' + BOTH)
+    await x.s.updateThread(x.byTitle('丙').id, { status: 'packaged', package: { name: 'v', zipPath: '', base: '', head: '', paths: ['a.ts'], declined: true } })
+    expect(await x.create('丁', ['a.ts'])).toContain('已开分支')
+  })
+})
+
+describe('别的重叠：照常同时开', () => {
+  it('同一个文件夹、"." 哪里都可能改：马上开工，说一句会当场告诉两边，不让中控判断；不相干的、只调查的、做完了的没有这句', async () => {
     const x = await setup()
     expect(await x.create('登录', ['src/login'])).toBe('已开分支「登录」（branch-1）（一般，m / high），在右栏。')
-    const reply = await x.create('登录表单', ['src/login/form.ts', 'docs'])
-    expect(reply).toBe('已开分支「登录表单」（branch-2）（一般，m / high），在右栏。\n提醒：它和「登录」都要改 src/login/form.ts。' + ADVICE)
+    expect(await x.create('登录表单', ['src/login/form.ts', 'docs'])).toBe('已开分支「登录表单」（branch-2）（一般，m / high），在右栏。\n和「登录」都可能改到 src/login/form.ts' + BOTH)
     expect(x.byTitle('登录表单').status).toBe('working'); expect(x.byTitle('登录表单')).not.toHaveProperty('after')
-    expect(await x.create('导出', ['src/export'])).not.toContain('提醒')
-    expect(x.opened).toEqual(['branch-1', 'branch-2', 'branch-3'])
-    expect(x.waits('登录表单')).toBeUndefined()
-  })
-
-  it('一步里连着开两个改同一处的：两个都开，后一个带着提醒', async () => {
-    const x = await setup()
-    const replies = await Promise.all([x.create('甲', ['src']), x.create('乙', ['src/a.ts'])])
-    expect(replies[0]).not.toContain('提醒'); expect(replies[1]).toContain('提醒：它和「甲」都要改 src/a.ts。')
-    expect(x.opened).toEqual(['branch-1', 'branch-2'])
-  })
-
-  it('"." 是哪里都可能改：和谁都算重叠，说的是对方要改的那一处；大小写不同也算同一处；几个都重叠，一句话说完', async () => {
-    const x = await setup()
-    await x.create('文档', ['Docs/Guide'])
-    expect(await x.create('大改', ['.'])).toContain('提醒：它和「文档」都要改 Docs/Guide。')
-    expect(await x.create('文档二', ['docs/guide/a.md'])).toContain('提醒：它和「文档」都要改 docs/guide/a.md，和「大改」都要改 docs/guide/a.md。' + ADVICE)
+    expect(await x.create('导出', ['src/export'])).not.toContain('都可能改到'); expect(await x.create('查登录', ['src/login'], { kind: 'research' })).not.toContain('都可能改到')
+    expect(await x.create('大改', ['.'])).toContain('和「登录」都可能改到 src/login，和「登录表单」都可能改到 src/login/form.ts、docs，和「导出」都可能改到 src/export' + BOTH)
     expect(await x.create('又一个大改', ['.'])).toContain('和「大改」都可能改到任何地方')
-    expect(x.opened).toHaveLength(4)
-  })
-
-  it('只调查的不改文件：两头都不提醒；做完了的、出错停下的也不算', async () => {
-    const x = await setup()
-    expect(await x.create('查登录', ['src/login'], { kind: 'research' })).not.toContain('提醒')
-    expect(await x.create('登录', ['src/login'])).not.toContain('提醒')
-    expect(await x.create('再查登录', ['src/login'], { kind: 'research' })).not.toContain('提醒')
-    for (const status of ['written-back', 'reported', 'resolved', 'failed'] as const) {
-      await x.s.updateThread(x.byTitle('登录').id, { status })
-      const reply = await x.create('登录 ' + status, ['src/login/' + status])
-      expect(reply).toContain('已开分支'); expect(reply).not.toContain('提醒')
-    }
-  })
-
-  it('升级以前就开着、带着目录的分支：不挡新的，也不拖慢它', async () => {
-    const x = await setup(), now = new Date().toISOString()
-    await x.h.threads.put('old', { id: 'old', projectId: 'p', name: 'branch-9', title: '以前开的', goal: 'g', writeScopes: ['.'], provider: 'p', model: 'm', reasoningEffort: 'high', status: 'packaged', budgetTokens: 1, usedTokens: 0, createdAt: now, updatedAt: now })
-    const reply = await x.create('登录', ['src/login'])
-    expect(reply).toContain('已开分支「登录」（branch-1）'); expect(reply).toContain('提醒：它和「以前开的」都要改 src/login。')
-    expect(x.byTitle('登录').status).toBe('working'); expect(x.opened).toEqual(['branch-1'])
+    for (const t of ['登录', '登录表单', '大改', '又一个大改']) await x.s.updateThread(x.byTitle(t).id, { status: 'written-back' })
+    expect(await x.create('登录二', ['src/login'])).not.toContain('都可能改到'); expect(x.opened).toHaveLength(7)
   })
 
   it('中控自己用 after 排了先后的：照旧排在后面，已经排好的那个不再提醒；用户自己开的空分支照旧', async () => {
@@ -121,7 +109,7 @@ describe('和还没做完的分支改同一处：只提醒，不排队', () => {
     await x.create('登录', ['src/login']); await x.create('导出', ['src/export'])
     expect(await x.run('thread_create', { quote: WORDS })).toBe('已开分支「新分支 branch-3」（branch-3）（一般，m / high），在右栏。')
     const reply = await x.create('登录表单', ['src/login/form.ts', 'src/export/a.ts'], { after: ['branch-1'] })
-    expect(reply).toBe('已登记「登录表单」（branch-4）（一般，m / high），等「登录」完成（写回、有结论或标成已完成）后自动开始。\n提醒：它和「导出」都要改 src/export/a.ts。' + ADVICE)
+    expect(reply).toBe('已登记「登录表单」（branch-4）（一般，m / high），等「登录」完成（写回、有结论或标成已完成）后自动开始。\n和「导出」都可能改到 src/export/a.ts' + BOTH)
     expect(x.byTitle('登录表单')).toMatchObject({ status: 'queued', after: [x.byTitle('登录').id] })
     // 前面那个正干着：只写等它，不多说
     expect(x.waits('登录表单')).toEqual(['登录']); expect(await x.queue()).toEqual([])
@@ -247,7 +235,7 @@ describe('有结论不等于写进项目了：还要动手改的、手上有一�
 })
 
 describe('先提议、后开的也一样', () => {
-  it('要改文件的提议没说会改到哪、写得不合规：当场退回；说了的，点开始时带给分支，有重叠照常开、带着提醒；以前列的旧提议照旧能开', async () => {
+  it('要改文件的提议没说会改到哪、写得不合规：当场退回；说了的，点开始时带给分支，有重叠照常开、带着那句话；以前列的旧提议照旧能开', async () => {
     const x = await setup()
     const item = { title: '表单', goal: '改登录表单', done: ['能提交'] }
     const back = await x.run('thread_suggest', { threads: [item] })
@@ -261,7 +249,7 @@ describe('先提议、后开的也一样', () => {
     await x.create('登录', ['src/login'])
     const started = await x.s.startSuggestions(x.h.projects.get('p'), undefined, x.agents.coord, signal)
     expect(started.map(r => r.ok)).toEqual([true, true, true])
-    expect(started[0].message).toContain('提醒：它和「登录」都要改 src/login/form.ts。'); expect(started[1].message).not.toContain('提醒'); expect(started[2].message).not.toContain('提醒')
+    expect(started[0].message).toContain('\n和「登录」都可能改到 src/login/form.ts' + BOTH); expect(started[1].message).not.toContain('都可能改到'); expect(started[2].message).not.toContain('都可能改到')
     expect(x.byTitle('表单')).toMatchObject({ status: 'working', writeScopes: ['src/login/form.ts'] })
     expect(x.byTitle('旧提议')).toMatchObject({ status: 'working', writeScopes: [] }); expect(x.byTitle('查慢').status).toBe('working')
   })

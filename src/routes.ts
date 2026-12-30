@@ -310,6 +310,8 @@ export function stateFor(service: ThreadsService, sessionId: string): StateView 
 const REFUSED_MARK = '有冲突，整包不写'
 /** 插件自己把项目里的新改动合好、出了新的一版时，告诉用户的话。 */
 const MERGED_INSTEAD = '项目里有别的改动，插件已经合进这个分支、出了新的一版，这次没有动项目。看过新的改动以后再点一次。'
+/** 接在上一句后面：插件请分支照合好的样子核对一轮（landings.ts）。 */
+const MERGED_CHECKING = '这个分支正照合好的样子再核对一轮，等它停下再点。'
 /** 接在上一句后面：换掉的那一版是用户挑过文件的。 */
 const PICK_LOST = '先前去掉的勾没有带过来，这一版里又是全部文件，不想写的要重新去掉。'
 /** 插件正替这个分支合着，又有人要写回（另一个窗口点的、让中控写回的）：不是撞车。 */
@@ -397,7 +399,7 @@ export async function runWriteback(service: ThreadsService, threadId: string, mo
   // 脚本一个文件都没写就拒绝了：包里的文件，项目里在出包以后又变了。退出码 1 还有“写到一半没放回去”“写完核对不上”，那两种不算，靠这句话分开
   const refused = (r: { exitCode: number; stdout: string; stderr: string }) => r.exitCode === 1 && said(r).includes(REFUSED_MARK)
   // 插件自己合好、出了新的一版：这次不写，等用户看过新的改动再点。带上 merged，界面才不会把它说成“没写成”
-  const mergedInstead = () => { const now = service.threads.get(t.id); return { ok: false, output: MERGED_INSTEAD + (now?.package?.pickLost ? PICK_LOST : ''), status: now?.status, merged: true as const } }
+  const mergedInstead = async () => { const checking = await service.landings.recheck(t.id, t.package!), now = service.threads.get(t.id); return { ok: false, output: MERGED_INSTEAD + (checking ? MERGED_CHECKING : '') + (now?.package?.pickLost ? PICK_LOST : ''), status: now?.status, merged: true as const } }
   if (mode === 'Check') return unlessNewer(async () => {
     const r = await run(mode)
     // 定成撞车之前，插件自己先合一次：合进副本在项目锁里做（mergeRefused），检查命令不占着锁跑、跑完再拿锁出新的一版（packMerged）
@@ -440,7 +442,7 @@ export async function runWriteback(service: ThreadsService, threadId: string, mo
     if (mode === 'Apply') {
       await service.updateThread(t.id, { directPaused: undefined })
       try { output += '\n' + (await delivery.confirmLocked(t.id, true)).message } catch (error) {
-        await service.updateThread(t.id, { status: 'written-back' })
+        await service.landings.record(await service.updateThread(t.id, { status: 'written-back' }), '')
         output += '\n（主线核对没做：' + service.describeError(error) + '）'
       }
     } else {
@@ -460,7 +462,6 @@ export async function runWriteback(service: ThreadsService, threadId: string, mo
     if (service.threads.get(t.id)) await service.updateThread(t.id, cur => cur.package?.name === name && cur.status === 'packaged' ? { ...cur, status: 'conflict', directPaused: undefined } : cur).catch(error => log.warn('写回', `${t.name}：没能记成撞车`, error))
   }
   if (mode === 'Apply' && result.ok) {
-    void service.tellMainChanged(t).catch(() => undefined)
     // 趁它闲着先把副本换到新基线，下次开工不用等
     void delivery.refresh(t.id, AbortSignal.timeout(5 * 60_000), { idle: true }).catch(error => log.warn('基线', `${t.name}：写回后没能先换好基线，下次开工再换`, error))
   }

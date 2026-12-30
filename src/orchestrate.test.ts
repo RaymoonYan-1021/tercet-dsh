@@ -38,6 +38,13 @@ describe('任务书和先后', () => {
     const all = [thread({ name: 'a', status: 'packaged' }), thread({ name: 'b', status: 'reported' }), thread({ name: 'c', status: 'written-back' })]
     expect(waitingFor({ after: ['a', 'b', 'c', 'gone'] }, all).map(t => t.name)).toEqual(['a'])
   })
+  it('插件自己排的（两边写了同一个文件）：前面的停着、出错、点了不写回就不等了；等写回的照旧等；中控排的一样都不放', () => {
+    const pkg = { name: 'p', zipPath: 'z', base: 'a', head: 'h', paths: ['a.txt'] }
+    const all = [thread({ name: 'stop', status: 'working', stopped: 'user' }), thread({ name: 'bad', status: 'failed' }), thread({ name: 'no', status: 'packaged', package: { ...pkg, declined: true } }), thread({ name: 'wait', status: 'packaged', package: pkg }), thread({ name: 'busy', status: 'working' })]
+    const after = all.map(t => t.id)
+    expect(waitingFor({ after, afterAuto: after }, all).map(t => t.name)).toEqual(['wait', 'busy'])
+    expect(waitingFor({ after }, all).map(t => t.name)).toEqual(['stop', 'bad', 'no', 'wait', 'busy'])
+  })
   it('有结论、手上又有一版：先看那一版写没写进项目。没写进去的（等写回、他点了不写回、撞车、正问着他、返工中、正出新的一版、撤销了、只写回了一部分）接着等；写回了的、没有那一版的、标成已完成的，有结论就算完成', () => {
     const pkg = (extra: object = {}) => ({ name: 'p', zipPath: 'z', base: 'a', head: 'h', paths: ['a.txt'], ...extra }), landed = pkg({ landed: 'l' })
     const part = { pickedFrom: { whole: 'h', join: 'j', left: [{ path: 'b.txt', type: 'M' as const }] } }

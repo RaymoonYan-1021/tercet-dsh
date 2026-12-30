@@ -28,9 +28,9 @@ interface Kept { path: string; /** 谁改过、几次 */ by: Map<string, number>
 interface Book { files: Map<string, Kept>; names: Map<string, string> }
 type Exec = { name?: unknown; arguments?: unknown; agent?: HostAgent; parent?: unknown }
 
-const linesOf = (text: string): string[] => text.split('\n').map(l => l.trim())
+export const linesOf = (text: string): string[] => text.split('\n').map(l => l.trim())
 /** 太短的、只有括号标点的行到处都是，认不出是不是它改的那一行。 */
-const telling = (line: string): boolean => (line.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 4
+export const telling = (line: string): boolean => (line.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 4
 const shown = (lines: readonly Line[]): string => [...lines.slice(0, LINES_SHOWN).map(l => `「${frameSafe(l.text, LINE_SHOWN)}」`), ...lines.length > LINES_SHOWN ? [`等 ${lines.length} 行`] : []].join('')
 
 /** 这一次换字，真正改成了的是哪几行：换上去的那一段补成整行，去掉原来就有的。 */
@@ -41,6 +41,9 @@ export function changedLines(now: string, old: string, next: string): string[] {
   const before = new Set(linesOf(now.slice(from, at) + old + now.slice(at + next.length, to)))
   return [...new Set(linesOf(now.slice(from, to)))].filter(l => telling(l) && !before.has(l))
 }
+
+/** 一个文件现在的内容；没有、读不出来、太大的，没有。 */
+export function readText(path: string): string | undefined { try { return statSync(path).size > BYTES_MAX ? undefined : readFileSync(path, 'utf8').replace(/\r\n/g, '\n') } catch { return undefined } }
 
 export class KidFiles {
   /** 分支的登记编号 → 这一批的账 */
@@ -65,7 +68,7 @@ export class KidFiles {
       this.books.set(t.id, book)
     }
     file.by.set(me, (file.by.get(me) ?? 0) + 1)
-    const now = this.text(full)
+    const now = readText(full)
     if (now === undefined) return undefined
     const lost = this.missing(file, now, me)
     if (name === 'edit') file.lines = [...file.lines, ...changedLines(now, String(args.old_string ?? '').replace(/\r\n/g, '\n'), String(args.new_string ?? '').replace(/\r\n/g, '\n')).map(text => ({ by: me, text }))].slice(-LINES_MAX)
@@ -79,7 +82,7 @@ export class KidFiles {
     if (!book || this.service.kids.out(t).length || waitingIn(t).length) return ''
     this.books.delete(t.id)
     const all = [...book.files.values()].flatMap((file) => {
-      const now = t.worktreePath ? this.text(resolve(t.worktreePath, file.path)) : undefined
+      const now = t.worktreePath ? readText(resolve(t.worktreePath, file.path)) : undefined
       if (now !== undefined) { const lines = new Set(linesOf(now)); this.missing(file, now); file.gone = file.gone.filter(l => !lines.has(l.text)) }
       return file.by.size > 1 || file.gone.length ? [file] : []
     }).sort((a, b) => b.gone.length - a.gone.length)
@@ -111,5 +114,4 @@ export class KidFiles {
   }
 
   private whose(book: Book, lines: readonly Line[]): string { return [...new Set(lines.map(l => l.by))].map(by => `${book.names.get(by)} 改的${shown(lines.filter(l => l.by === by))}`).join('，') }
-  private text(path: string): string | undefined { try { return statSync(path).size > BYTES_MAX ? undefined : readFileSync(path, 'utf8').replace(/\r\n/g, '\n') } catch { return undefined } }
 }

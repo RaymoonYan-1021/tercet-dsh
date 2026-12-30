@@ -139,8 +139,8 @@ describe.runIf(process.platform === 'win32')('写回时项目里有别的改动'
     expect(t).toMatchObject({ status: 'packaged', summary, checks, level: 'standard' }); expect([t.moving, t.mergedAhead]).toEqual([undefined, undefined])
     // 副本里是两边的改动，提交好了，正好是新包的样子
     expect(copy(b)).toMatchObject({ head: pkg.head, tip: pkg.head, dirty: '', merging: false, files: { 'doc.txt': BOTH, 'mine.txt': '我加的\n' } })
-    // 不算它新做完了一次：不提醒、不叫中控，“还没看”的记号也不动
-    expect(t.unread).toEqual(unread); expect(sent.length).toBe(told); expect(await service.takeNotices('页面')).toEqual([])
+    // 不算它新做完了一次：不提醒、不叫中控，“还没看”的记号也不动。只请它自己照合好的样子核对一轮（landings.ts）
+    expect(t.unread).toEqual(unread); expect(sent.slice(told)).toHaveLength(1); expect(sent.at(-1)).toMatch(/^s-b1：.*请你核对一轮/s); expect(r.output).toContain('核对一轮'); expect(await service.takeNotices('页面')).toEqual([])
     // 交付说明里照实写着这一版是谁出的；分支当时写的那句话还在
     const out = mkdtempSync(join(tmpdir(), 'note-'))
     try {

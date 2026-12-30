@@ -6,7 +6,7 @@ import { asNote, isQuoted } from './consent.js'
 import { isDone } from './budget.js'
 import { calledName, fullName } from './names.js'
 import { fixItem, sinceReview, toldText } from './reviewed.js'
-import type { PackageChange, ThreadProject, ThreadRecord } from './types.js'
+import type { PackageChange, ThreadProject, ThreadRecord, Undid } from './types.js'
 import { CONFIRM_LABEL, STATUS_LABEL } from './types.js'
 import { dayOf, seen, whole } from './util.js'
 
@@ -305,9 +305,13 @@ export const toChange = (t: ThreadRecord): ThreadRecord => ({ ...t, kind: undefi
 /** 停下时做出来的只是给用户看的卡片：算做完了，没有要写回的（cards-only.ts）。 */
 export const cardsDone = (t: Pick<ThreadRecord, 'status' | 'cardsOnly'>): boolean => t.status === 'working' && (t.cardsOnly === 'new' || t.cardsOnly === 'same')
 
-/** 还在等哪几个分支（已删掉的不算）。手上有一版没写进项目的，交过结论也接着等：现在开工，拿到的是没有那些改动的旧代码。只交了卡片的算做完了。 */
-export function waitingFor(t: Pick<ThreadRecord, 'after'>, all: readonly ThreadRecord[]): ThreadRecord[] {
-  return (t.after ?? []).map(id => all.find(x => x.id === id)).filter((x): x is ThreadRecord => x !== undefined && (outOfProject(x) || !(DEPENDENCY_DONE.includes(x.status) || x.report || cardsDone(x))))
+/**
+ * 还在等哪几个分支（已删掉的不算）。手上有一版没写进项目的，交过结论也接着等：现在开工，拿到的是没有那些改动的旧代码。只交了卡片的算做完了。
+ * 插件自己排的（afterAuto：只因为两边写了同一个文件）不一样：前面那个停着了、出错了、他点了不写回，就不等了。没人去动它，等下去只会一直等；真撞上了有 branch-files.ts 当场说。
+ */
+export function waitingFor(t: Pick<ThreadRecord, 'after' | 'afterAuto'>, all: readonly ThreadRecord[]): ThreadRecord[] {
+  const idle = (x: ThreadRecord): boolean => Boolean(t.afterAuto?.includes(x.id)) && (Boolean(x.stopped) || x.status === 'failed' || declined(x))
+  return (t.after ?? []).map(id => all.find(x => x.id === id)).filter((x): x is ThreadRecord => x !== undefined && !idle(x) && (outOfProject(x) || !(DEPENDENCY_DONE.includes(x.status) || x.report || cardsDone(x))))
 }
 
 /**
@@ -531,6 +535,9 @@ function countChanges(changes: readonly PackageChange[]): string {
   return `新增 ${n('A')}、修改 ${n('M')}、删除 ${n('D')}`
 }
 
+/** 一版改动删改了别的分支先前写回的（landings.ts 算的），一句话：谁的、几行、在哪几个文件。 */
+export const undidText = (list: readonly Undid[]): string => list.map(u => `${u.who}写回的 ${u.lines} 行（在 ${u.files.join('、')}${u.total > u.files.length ? ` 等 ${u.total} 个文件` : ''}）`).join('、')
+
 /** 还没完成的只有一个时多这一句：交了结论、出了包、空闲着的，用户都当它还没完成。是固定的一句：看板一变，DSH 就把整份上下文再记一遍。 */
 export const ONLY_ONE = '还没完成的只有这一个（不管它这会儿在不在干活），别的都已完成。用户没点名是哪个分支，说的就是它，不要问（要删除分支的除外）。'
 
@@ -554,10 +561,11 @@ export function boardText(threads: readonly ThreadRecord[], running: (t: ThreadR
     if (t.confirms?.length) parts.push(`插件正请用户点卡片：${t.confirms.map(c => CONFIRM_LABEL[c.act]).join('、')}。不用你问`)
     if (t.failure && ['failed', 'waiting-user', 'queued'].includes(t.status)) parts.push('原因：' + t.failure.slice(0, 200))
     if (t.package) parts.push(countChanges(t.package.changes ?? []))
-    if (t.package?.mergedIn && t.status === 'packaged') parts.push('这一版是插件把项目里别的改动合进来以后重出的，分支没有再验证过' + (t.package.pickLost ? '；用户先前去掉的勾没有带过来，这一版里又是全部文件' : ''))
+    if (t.package?.mergedIn && t.status === 'packaged') parts.push('这一版是插件把项目里别的改动合进来以后重出的，' + (t.package.mergeCheck === 'done' ? '插件请分支照合好的样子核对过一轮，它没有再改' : '分支没有再验证过') + (t.package.pickLost ? '；用户先前去掉的勾没有带过来，这一版里又是全部文件' : ''))
     // 用户在界面上只挑了一部分文件：写了的、没写的都照实说，不能让中控以为整包都进了项目
     if (t.package?.pickedFrom?.left.length && t.status === 'packaged') parts.push(`这一版只带用户在界面上挑的文件，另外 ${t.package.pickedFrom.left.length} 个他没挑，留在分支里`)
     if (leftUnwritten(t)) parts.push(`只写回了用户挑的这一部分，另外 ${leftUnwritten(t)} 个文件没写进项目，还留在分支里`)
+    if (t.package?.undid?.length && t.status === 'packaged') parts.push('这一版删改了' + undidText(t.package.undid))
     if (t.package?.outOfScope?.length) parts.push('改到了说好的目录外：' + t.package.outOfScope.slice(0, 5).join('、'))
     if (t.checks?.length) parts.push(checksLine(t.checks))
     if (t.report) parts.push('它交过的结论（之后又聊过的，用 thread_read 看）：' + t.report.slice(0, 1500))
@@ -749,7 +757,7 @@ export function foundText(now: readonly MemoryNote[], older: readonly MemoryNote
 export interface Suggestion { id: string; title: string; goal: string; context?: string; files?: string[]; writeScopes?: string[]; done: string[]; level: Level; kind?: 'research'; after?: string[]; then?: string; attachments?: Array<Record<string, unknown>>; at: string }
 
 /** 要改文件的任务没说会改到哪里时，退给中控的话（开分支和列提议共用）。 */
-export const SCOPES_NEEDED = '要改文件的任务，得先说清它会改到哪些文件或目录（writeScopes）。先用查找工具看一眼是哪几个；确实可能改到任何地方，才填 "."'
+export const SCOPES_NEEDED = '要改文件的任务，得先说清它会改到哪些文件（writeScopes）。先用查找工具看一眼是哪几个，能写到文件就写到文件，说不准的才写文件夹；确实可能改到任何地方，才填 "."'
 
 // ---------- 分支回报 ----------
 
